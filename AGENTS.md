@@ -58,6 +58,7 @@ powershell -ExecutionPolicy Bypass -File .agents/skills/github-pr-review/scripts
 ```
 - Both scripts run under Windows PowerShell 5.1 and `pwsh`.
 - Each entry in `actions.json` is `{"threadId", "body", "resolve"}`; the reply text goes in `body`. Any other key fails the whole file before a thread is touched.
+- CodeRabbit skips every push after a PR's first review. To trigger a review, wait for it, or retry after its review limit, read [`.agents/skills/coderabbit-review/SKILL.md`](.agents/skills/coderabbit-review/SKILL.md).
 
 ### 2.5 Building & Boot-Testing the Buildroot Appliance with `buildroot-runner`
 For any change under `contrib/kiosk/buildroot`, or to check the Linux (GCC) build, read [`.agents/skills/buildroot-runner/SKILL.md`](.agents/skills/buildroot-runner/SKILL.md): it syncs the working tree into WSL, builds the image with filtered output, and boot-tests it in QEMU.
