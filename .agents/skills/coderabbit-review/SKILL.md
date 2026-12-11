@@ -22,6 +22,7 @@ On this repo CodeRabbit reviews a PR once, when it opens. Every later push gets 
 
 - a command reply, written as "Review triggered." when it accepts and edited to "Review finished." when done (incremental reviews took 6–15 min);
 - "Review rate limited. … Your next included review will be available in N minutes." Nothing is reviewed;
+- the same limit with no reply: a "Review limit reached … Next included review available in N minutes" block added to its walkthrough comment (PR #32);
 - "Already reviewed the last commit": nothing new since its last review;
 - sometimes no reply, only the review: it may also re-run the head's CodeRabbit check (in progress, then success; PR #32);
 - once (PR #31), nothing at all.

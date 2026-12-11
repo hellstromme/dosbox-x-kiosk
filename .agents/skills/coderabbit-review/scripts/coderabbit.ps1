@@ -86,7 +86,12 @@ function Get-CrState {
         }
         if ($c.user.login -ne $script:CrBotLogin) { continue }
         if ((Get-CrReplyOutcome $body).Outcome -ne "NONE") {
-            $replies += [pscustomobject]@{ CreatedAt = (ConvertTo-Utc $c.created_at); UpdatedAt = (ConvertTo-Utc $c.updated_at); Body = $body }
+            $created = ConvertTo-Utc $c.created_at
+            $updated = ConvertTo-Utc $c.updated_at
+            # The walkthrough comment is old; its rate-limit block dates from its last edit
+            $fromSummary = [bool]($body -match 'summarize by coderabbit\.ai')
+            if ($fromSummary) { $created = $updated }
+            $replies += [pscustomobject]@{ CreatedAt = $created; UpdatedAt = $updated; Body = $body; FromSummary = $fromSummary }
         }
         # The walkthrough comment is edited in place; its current body says whether reviews are paused
         if ($body -match 'summarize by coderabbit\.ai') { $paused = [bool]($body -match 'review paused by coderabbit\.ai') }
@@ -117,7 +122,7 @@ function Get-CrState {
 
     $facts = [pscustomobject]@{
         Now = [datetime]::UtcNow; Head = $head; HeadAt = $headAt; Trigger = $trigger
-        Replies = $replies; Reviews = $reviews; Check = $check
+        Replies = @($replies | Sort-Object CreatedAt); Reviews = $reviews; Check = $check
     }
     return [pscustomobject]@{
         Facts = $facts; State = [string]$pull.state; TriggerBy = $triggerBy; CheckTitle = $checkTitle
@@ -148,7 +153,11 @@ function Write-CrState($S) {
     } else {
         Write-Line "Last request: none"
     }
-    if ($R.AnswerAt) { Write-Line "Answer: $(Format-Local $R.AnswerAt) $($R.Answer) $($R.AnswerText)" }
+    if ($R.AnswerAt) {
+        $text = $R.AnswerText
+        if ($text.Length -gt 200) { $text = $text.Substring(0, 200) + " ..." }
+        Write-Line "Answer: $(Format-Local $R.AnswerAt) $($R.Answer) $text"
+    }
     if ($R.Answer -eq "ALREADY_REVIEWED") { Write-Line "Note: nothing new to review; '-Action Trigger -Full' re-reviews the whole changeset" }
     if ($S.Paused) { Write-Line "Automatic reviews: paused ('@coderabbitai resume' resumes them)" }
     Write-Line "VERDICT: $($R.Verdict)"

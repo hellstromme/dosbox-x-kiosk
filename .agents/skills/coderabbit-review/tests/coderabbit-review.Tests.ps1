@@ -53,6 +53,18 @@ Assert-Equal "ALREADY_REVIEWED" (Get-CrReplyOutcome $already).Outcome "'Already 
 $chat = "<!-- This is an auto-generated reply by CodeRabbit -->`n> [!TIP]`n> For best results, initiate chat on the files or code changes."
 Assert-Equal "NONE" (Get-CrReplyOutcome $chat).Outcome "a CodeRabbit chat answer is not a command reply"
 
+# PR #32, 16:58: no reply; the walkthrough comment was edited with a rate-limit block. The same
+# comment also holds "~60 minutes" (review effort), which is not the wait.
+$summaryLimited = "<!-- coderabbit-ai-generated:v1 -->`n<!-- This is an auto-generated comment: summarize by coderabbit.ai -->`n" +
+    "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->`n> [!WARNING]`n> ## Review limit reached`n>`n" +
+    "> You've used all free OSS reviews for now. Wait for the free limit to reset to keep reviewing this public repository.`n>`n" +
+    "> **Next included review available in 38 minutes.**`n<!-- end of auto-generated comment: rate limited by coderabbit.ai -->`n" +
+    "**Estimated code review effort:** 4 (Complex) | ~60 minutes"
+Assert-Equal "RATE_LIMITED" (Get-CrReplyOutcome $summaryLimited).Outcome "rate-limit block in the walkthrough comment"
+Assert-Equal 38 (Get-CrReplyOutcome $summaryLimited).Wait.TotalMinutes "its wait is the 'available in' time, not the effort estimate"
+$summaryPlain = "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->`n**Estimated code review effort:** 4 | ~60 minutes"
+Assert-Equal "NONE" (Get-CrReplyOutcome $summaryPlain).Outcome "a walkthrough without the block is not an answer"
+
 Write-Host "Wait spans"
 Assert-Equal 18 (ConvertTo-CrWaitSpan "available in 18 minutes").TotalMinutes "minutes"
 Assert-Equal 1 (ConvertTo-CrWaitSpan "available in 1 minute").TotalMinutes "one minute"
@@ -133,6 +145,19 @@ Assert-Equal "IN_PROGRESS" $v.Verdict "a review of an older commit does not answ
 # A "Review triggered." reply left unedited after the head's review landed is not running
 $v = Resolve-CrState (Facts (At 30) (Req 1) @((Rep 1 1 $triggered)) @((Rev 9 "H2")) (Skipped 0))
 Assert-Equal "REVIEWED" $v.Verdict "unedited 'Review triggered.' after the head's review"
+# The walkthrough is edited after the head's review and still carries an old limit block
+$v = Resolve-CrState (Facts (At 30) (Req 1) @((Rep 20 20 $summaryLimited)) @((Rev 12 "H2")) (Skipped 0))
+Assert-Equal "REVIEWED" $v.Verdict "a review of the head after the request outranks a later limit notice"
+# Walkthrough limit notices (FromSummary) only stand in for a missing reply
+function SumRep([int]$M) { $s = Rep $M $M $summaryLimited; $s | Add-Member -NotePropertyName FromSummary -NotePropertyValue $true; return $s }
+$v = Resolve-CrState (Facts (At 2) (Req 1) @((SumRep 1)) @() (Skipped 0))
+Assert-Equal "RATE_LIMITED" $v.Verdict "limit notice in the walkthrough, no reply"
+$v = Resolve-CrState (Facts (At 5) (Req 1) @((Rep 2 2 $triggered), (SumRep 3)) @() (Skipped 0))
+Assert-Equal "IN_PROGRESS" $v.Verdict "a running reply is not masked by a later walkthrough edit"
+$v = Resolve-CrState (Facts (At 5) (Req 1) @((Rep 2 2 $otherFailure), (SumRep 3)) @() (Skipped 0))
+Assert-Equal "FAILED" $v.Verdict "a real reply outranks a walkthrough limit notice"
+$v = Resolve-CrState (Facts (At 50) (Req 1) @((SumRep 40)) @() (Skipped 0))
+Assert-Equal "NO_ANSWER" $v.Verdict "a walkthrough edit long after the request is not its answer"
 $running = [pscustomobject]@{ Status = "in_progress"; Conclusion = $null; DoneAt = $null }
 $v = Resolve-CrState (Facts (At 1) $null @() @() $running)
 Assert-Equal "IN_PROGRESS" $v.Verdict "check run in progress"

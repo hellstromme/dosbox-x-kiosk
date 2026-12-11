@@ -14,6 +14,7 @@ $script:CrBotLogin = "coderabbitai[bot]"
 $script:CrStaleMinutes = 30          # A request with no answer this long was dropped (PR #31)
 $script:CrPendingStaleMinutes = 90   # A "Review triggered." reply never edited this long was dropped
 $script:CrDefaultRateWait = [TimeSpan]::FromMinutes(15) # A rate-limit reply that gives no time
+$script:CrNoticeMinutes = 10         # A walkthrough limit notice this soon after a request answers it
 
 # A comment that asks for a review: its first line is the command.
 function Test-CrTriggerComment([string]$Body) {
@@ -51,14 +52,20 @@ function ConvertTo-CrWaitSpan([string]$Text) {
 function Get-CrReplyOutcome([string]$Body) {
     $result = [pscustomobject]@{ Outcome = "NONE"; Wait = [TimeSpan]::Zero; Text = "" }
     $already = $Body -match 'auto-generated reply by CodeRabbit' -and $Body -match 'Already reviewed the last commit'
-    if (-not $already -and -not (Test-CrCommandReply $Body)) { return $result }
-    $text = $Body -replace '<!--.*?-->', '' -replace '<[^>]+>', ' ' -replace '\s+', ' '
+    # The walkthrough comment, edited with a "Review limit reached" block (PR #32: no reply was sent)
+    $limitBlock = [regex]::Match($Body, '(?is)auto-generated comment: rate limited by coderabbit\.ai -->(.*?)<!-- end of auto-generated comment: rate limited')
+    if (-not $already -and -not $limitBlock.Success -and -not (Test-CrCommandReply $Body)) { return $result }
+    $source = if ($limitBlock.Success) { $limitBlock.Groups[1].Value } else { $Body }
+    # Drop comments, tags, and the block's quote / heading / alert markers
+    $text = $source -replace '<!--.*?-->', '' -replace '<[^>]+>', ' ' -replace '(?m)^\s*>\s?', '' -replace '\[!WARNING\]|#+\s', '' -replace '\s+', ' '
     $result.Text = $text.Trim()
     if ($already) {
         $result.Outcome = "ALREADY_REVIEWED"
-    } elseif ($Body -match 'rate limited') {
+    } elseif ($limitBlock.Success -or $Body -match 'rate limited') {
         $result.Outcome = "RATE_LIMITED"
-        $result.Wait = ConvertTo-CrWaitSpan $text
+        # Only the "available in ..." phrase: other text can hold durations (an effort estimate)
+        $avail = [regex]::Match($text, '(?i)available in\s+([^.*]+)')
+        if ($avail.Success) { $result.Wait = ConvertTo-CrWaitSpan $avail.Groups[1].Value }
     } elseif ($Body -match 'review finished') {
         $result.Outcome = "FINISHED"
     } elseif ($Body -match '<summary>\s*Action not completed') {
@@ -94,8 +101,16 @@ function Resolve-CrState($F) {
     }
     foreach ($rv in @($F.Reviews)) { if ($null -ne $rv -and $rv.Commit -eq $F.Head) { $r.ReviewedHead = $true } }
 
+    # Replies marked FromSummary are limit notices in the walkthrough comment, which CodeRabbit
+    # edits for many reasons: they only stand in for a missing reply, never mask a real one
+    $real = @()
+    $notices = @()
+    foreach ($rp in @($F.Replies)) {
+        if ($null -eq $rp) { continue }
+        if ($rp.PSObject.Properties["FromSummary"] -and $rp.FromSummary) { $notices += $rp } else { $real += $rp }
+    }
     $lastReply = $null
-    foreach ($rp in @($F.Replies)) { if ($null -ne $rp) { $lastReply = $rp } }
+    foreach ($rp in $real) { $lastReply = $rp }
     # A "Review triggered." reply runs until edited, unless the head's review landed after it
     $headReviewedAfterReply = $false
     if ($lastReply) {
@@ -118,7 +133,13 @@ function Resolve-CrState($F) {
     $r.RequestForHead = [bool]($T -and (-not $since -or $T.At -ge $since))
     if ($r.RequestForHead) {
         $reply = $null
-        foreach ($rp in @($F.Replies)) { if ($null -ne $rp -and $rp.CreatedAt -ge $T.At) { $reply = $rp } }
+        foreach ($rp in $real) { if ($rp.CreatedAt -ge $T.At) { $reply = $rp } }
+        if (-not $reply) {
+            # PR #32: the notice appeared 7 s after the request
+            foreach ($rp in $notices) {
+                if ($rp.CreatedAt -ge $T.At -and ($rp.CreatedAt - $T.At).TotalMinutes -le $script:CrNoticeMinutes) { $reply = $rp }
+            }
+        }
         $review = $null
         foreach ($rv in @($F.Reviews)) {
             if ($null -ne $rv -and $rv.Commit -eq $F.Head -and $rv.At -ge $T.At -and
@@ -134,8 +155,11 @@ function Resolve-CrState($F) {
                 $r.AvailableAt = $reply.UpdatedAt + $wait
             }
         }
-        if ($review -and ($r.Answer -eq "NONE" -or $r.Answer -eq "PENDING")) {
+        # A review of the head after the request answers it, whatever a reply or a later edit
+        # of the walkthrough comment (which can keep an old limit block) says
+        if ($review) {
             $r.Answer = "FINISHED"
+            $r.AnswerText = "review of $($review.Commit)"
             $r.AnswerAt = $review.At
         }
     }
