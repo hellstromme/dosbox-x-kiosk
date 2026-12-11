@@ -5885,6 +5885,261 @@ TEST(KioskCrawlerTest, ScanLeavesAnImportedTitlesFolderToTheImport) {
     KioskDatabase::GetInstance().Close();
 }
 
+// Backlog: the scan filed every unsigned DOS program as a game (WordPerfect, Norton Commander...)
+TEST(KioskCrawlerTest, ClassifyItemTypeByNameThenNearestFolder) {
+    struct Case {
+        const char* exe;
+        std::vector<std::string> dirs;
+        const char* def;
+        const char* expected;
+    };
+    const Case cases[] = {
+        // A known application name beats any folder
+        {"WP.EXE", {"C:\\GAMES"}, "GAME", "APPLICATION"},
+        {"wp.exe", {"C:\\GAMES\\STUFF"}, "GAME", "APPLICATION"},
+        {"EDIT.COM", {"C:\\"}, "GAME", "APPLICATION"},
+        {"NC.EXE", {"C:\\UTILS\\NC"}, "GAME", "APPLICATION"},
+        // The nearest known folder wins, walking up to the root
+        {"X.EXE", {"C:\\GAMES\\UTILS"}, "GAME", "APPLICATION"},
+        {"X.EXE", {"C:\\UTILS\\GAMES"}, "APPLICATION", "GAME"},
+        {"X.EXE", {"C:\\UTILS\\FOO\\BAR"}, "GAME", "APPLICATION"},
+        {"X.EXE", {"C:\\SIERRA\\KQ5"}, "APPLICATION", "GAME"},
+        {"X.EXE", {"c:\\wp51"}, "GAME", "APPLICATION"},
+        {"X.EXE", {"C:\\GOG Games\\Foo"}, "APPLICATION", "GAME"},
+        {"X.EXE", {"C:\\LucasArts\\Indy4"}, "APPLICATION", "GAME"},
+        {"X.EXE", {"\\GAMES\\X"}, "APPLICATION", "GAME"},  // No drive
+        {"X.EXE", {"C:/UTILS/X"}, "GAME", "APPLICATION"},  // Forward slashes
+        // The first directory in the list is searched before the second
+        {"X.EXE", {"C:\\WINDOWS\\Start Menu\\Programs\\Games", "C:\\UTILS"}, "APPLICATION", "GAME"},
+        {"X.EXE", {"C:\\WINDOWS\\Start Menu\\Programs\\Accessories", "C:\\GAMES"}, "GAME", "APPLICATION"},
+        {"X.EXE", {"C:\\WINDOWS\\Start Menu\\Programs", "C:\\GAMES\\X"}, "APPLICATION", "GAME"},
+        // No hint: the default
+        {"FOO.EXE", {"C:\\FOO"}, "GAME", "GAME"},
+        {"FOO.EXE", {"C:\\FOO"}, "APPLICATION", "APPLICATION"},
+        {"FOO.EXE", {"C:\\"}, "GAME", "GAME"},
+        {"FOO.EXE", {""}, "APPLICATION", "APPLICATION"},
+        {"FOO.EXE", {}, "GAME", "GAME"},
+        // Whole folder names only, and "C:" is not a folder
+        {"FOO.EXE", {"C:\\MYGAMES\\UTILSX"}, "GAME", "GAME"},
+        {"WPX.EXE", {"C:\\FOO"}, "GAME", "GAME"},
+    };
+    for (const Case& c : cases) {
+        std::string joined;
+        for (const auto& d : c.dirs) joined += "[" + d + "]";
+        EXPECT_EQ(c.expected, ImageCrawler::ClassifyItemType(c.exe, c.dirs, c.def))
+            << c.exe << " in " << joined << " default " << c.def;
+    }
+}
+
+namespace {
+
+struct ClassifyRigFile {
+    std::string dir;
+    std::string name;
+    std::vector<uint8_t> bytes;
+};
+
+std::vector<uint8_t> ClassifyRigMzBytes(uint8_t tag = 0) {
+    std::vector<uint8_t> mz(128, 0);
+    mz[0] = 'M';
+    mz[1] = 'Z';
+    mz[0x40] = tag; // Distinct bytes, so a signature matches only its own file
+    return mz;
+}
+
+// A minimal Win32 PE: an unsigned Windows program defaults to APPLICATION
+std::vector<uint8_t> ClassifyRigPeBytes() {
+    std::vector<uint8_t> pe(512, 0);
+    pe[0] = 'M';
+    pe[1] = 'Z';
+    TestWriteLe32(pe.data() + 0x3C, 0x80);
+    pe[0x80] = 'P';
+    pe[0x81] = 'E';
+    return pe;
+}
+
+// A Windows 95 shortcut to target, in the layout Win9xLnkParserAnsiAndUnicode proves
+std::vector<uint8_t> ClassifyRigLnk(const std::string& target, const std::string& work_dir) {
+    std::vector<uint8_t> lnk(0x4C, 0);
+    TestWriteLe32(lnk.data() + 0, 0x4C);
+    static const uint8_t kClsid[16] = {
+        0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46
+    };
+    std::memcpy(lnk.data() + 4, kClsid, 16);
+    TestWriteLe32(lnk.data() + 0x14, 0x01u | 0x02u | 0x10u | 0x20u | 0x40u | 0x80u);
+    lnk.push_back(0x04); lnk.push_back(0x00);
+    lnk.insert(lnk.end(), 4, 0x00);
+    const uint32_t li_hdr_sz = 0x1C;
+    const uint32_t li_sz = li_hdr_sz + static_cast<uint32_t>(target.size()) + 2;
+    const size_t li_pos = lnk.size();
+    lnk.resize(li_pos + li_sz, 0);
+    TestWriteLe32(lnk.data() + li_pos + 0, li_sz);
+    TestWriteLe32(lnk.data() + li_pos + 4, li_hdr_sz);
+    TestWriteLe32(lnk.data() + li_pos + 8, 0x01u);
+    TestWriteLe32(lnk.data() + li_pos + 16, li_hdr_sz);
+    TestWriteLe32(lnk.data() + li_pos + 24, li_hdr_sz + static_cast<uint32_t>(target.size()) + 1);
+    std::memcpy(lnk.data() + li_pos + li_hdr_sz, target.c_str(), target.size() + 1);
+    auto append_u16_str = [&](const std::string& s) {
+        const size_t p = lnk.size();
+        lnk.resize(p + 2 + s.size() * 2, 0);
+        TestWriteLe16(lnk.data() + p, static_cast<uint16_t>(s.size()));
+        for (size_t i = 0; i < s.size(); ++i) lnk[p + 2 + i * 2] = static_cast<uint8_t>(s[i]);
+    };
+    append_u16_str(work_dir);
+    append_u16_str("");
+    append_u16_str("");
+    return lnk;
+}
+
+// The synthetic FAT16 disk plus files, as a REAL_HDD_BOOT machine in the open catalog
+bool MakeClassifyRig(const std::string& hdd_path, const std::string& mach_id,
+                     const std::vector<ClassifyRigFile>& files) {
+    if (!WriteSyntheticFat16HddImage(hdd_path)) return false;
+    {
+        KioskFatVolume vol;
+        std::string err;
+        if (!vol.OpenImageFile(hdd_path, true, &err)) return false;
+        for (const auto& f : files) {
+            uint32_t dir = 0;
+            if (!vol.EnsureDirectoryPath(f.dir, true, dir, err)) return false;
+            if (!vol.AddFile(dir, f.name, f.bytes, true, err)) return false;
+        }
+        if (!vol.Commit(&err)) return false;
+    }
+    MachineRecord mach;
+    mach.id = mach_id;
+    mach.display_name = "Classification Rig";
+    mach.archetype_id = KioskArchetypes::DX2_486;
+    mach.archetype_tier = 4;
+    mach.boot_mode = BootMode::REAL_HDD_BOOT;
+    mach.primary_hdd_path = hdd_path;
+    return KioskDatabase::GetInstance().InsertMachine(mach);
+}
+
+const CatalogItemRecord* FindItemByExe(const std::vector<CatalogItemRecord>& items, const std::string& exe) {
+    for (const auto& it : items) {
+        if (it.guest_executable == exe) return &it;
+    }
+    return nullptr;
+}
+
+} // anonymous namespace
+
+TEST(KioskCrawlerTest, ScanClassifiesDosProgramsByNameAndFolder) {
+    KioskDatabase::GetInstance().Open(":memory:");
+    const std::string hdd_path = KioskHost::GetSessionDispatchImagePath() + ".scan_classify.img";
+    ExecutableFingerprint pe_fp;
+    const std::vector<uint8_t> pe = ClassifyRigPeBytes();
+    ASSERT_TRUE(SignatureMatcher::ComputeExecutableFingerprint(pe.data(), pe.size(), "WINAPP.EXE", pe_fp));
+    ASSERT_EQ(KioskExecFormat::WIN32_PE, pe_fp.format);
+
+    // A signature still decides first: GAME for a WP.EXE under UTILS (name and folder say APPLICATION)
+    const std::vector<uint8_t> signed_wp = ClassifyRigMzBytes(0x5A);
+    ExecutableFingerprint wp_fp;
+    ASSERT_TRUE(SignatureMatcher::ComputeExecutableFingerprint(signed_wp.data(), signed_wp.size(), "WP.EXE", wp_fp));
+    SoftwareSignatureRecord sig;
+    sig.exec_filename = "WP.EXE";
+    sig.file_size_bytes = static_cast<int64_t>(signed_wp.size());
+    sig.header_crc32 = wp_fp.header_crc32;
+    sig.detected_title = "Word Pinball";
+    sig.item_type = "GAME";
+    sig.recommended_archetype = KioskArchetypes::DX2_486;
+    ASSERT_TRUE(KioskDatabase::GetInstance().InsertSoftwareSignature(sig));
+
+    ASSERT_TRUE(MakeClassifyRig(hdd_path, "mach-classify", {
+        {"\\UTILS\\NC", "NC.EXE", ClassifyRigMzBytes()},
+        {"\\GAMES\\FOO", "FOO.EXE", ClassifyRigMzBytes()},
+        {"\\BAR", "BAR.EXE", ClassifyRigMzBytes()},
+        {"\\TOOLS\\HEXED", "HEXED.EXE", ClassifyRigMzBytes()},
+        {"\\WINAPP", "WINAPP.EXE", pe},
+        {"\\GAMES\\WINGAME", "WINGAME.EXE", pe},
+        {"\\UTILS\\PINBALL", "WP.EXE", signed_wp},
+    }));
+
+    ImageCrawler::CrawlSummary sum;
+    ASSERT_TRUE(ImageCrawler::ScanAndCatalogMachine(KioskDatabase::GetInstance(), "mach-classify", "", sum));
+    const std::vector<CatalogItemRecord> items = KioskDatabase::GetInstance().GetItemsForMachine("mach-classify");
+    const std::pair<const char*, const char*> expected[] = {
+        {"NC.EXE", "APPLICATION"},    // Known name
+        {"HEXED.EXE", "APPLICATION"}, // Under TOOLS
+        {"FOO.EXE", "GAME"},          // Under GAMES
+        {"BAR.EXE", "GAME"},          // No hint: DOS default
+        {"WINAPP.EXE", "APPLICATION"}, // No hint: Windows default
+        {"WINGAME.EXE", "GAME"},      // Windows, but under GAMES
+        {"WP.EXE", "GAME"},           // The signature beats name and folder
+        {"DOOM2.EXE", "GAME"},
+        {"PLAY.BAT", "GAME"},
+    };
+    for (const auto& e : expected) {
+        const CatalogItemRecord* it = FindItemByExe(items, e.first);
+        ASSERT_NE(nullptr, it) << e.first;
+        EXPECT_EQ(e.second, it->item_type) << e.first;
+    }
+
+    KioskTestRemove(hdd_path.c_str());
+    KioskDatabase::GetInstance().Close();
+}
+
+TEST(KioskCrawlerTest, ScanFilesAStartMenuGamesShortcutAsGame) {
+    KioskDatabase::GetInstance().Open(":memory:");
+    const std::string hdd_path = KioskHost::GetSessionDispatchImagePath() + ".scan_classify_lnk.img";
+    ASSERT_TRUE(MakeClassifyRig(hdd_path, "mach-classify-lnk", {
+        {"\\FOO", "FOO.EXE", ClassifyRigMzBytes()},
+        {"\\BAR", "BAR.EXE", ClassifyRigMzBytes()},
+        {"\\WINDOWS\\Start Menu\\Programs\\Games", "Foo Quest.lnk", ClassifyRigLnk("C:\\FOO\\FOO.EXE", "C:\\FOO")},
+        {"\\WINDOWS\\Start Menu\\Programs\\Accessories", "Bar Pad.lnk", ClassifyRigLnk("C:\\BAR\\BAR.EXE", "C:\\BAR")},
+    }));
+
+    ImageCrawler::CrawlSummary sum;
+    ASSERT_TRUE(ImageCrawler::ScanAndCatalogMachine(KioskDatabase::GetInstance(), "mach-classify-lnk", "", sum));
+    const std::vector<CatalogItemRecord> items = KioskDatabase::GetInstance().GetItemsForMachine("mach-classify-lnk");
+    const CatalogItemRecord* foo = FindItemByExe(items, "FOO.EXE");
+    const CatalogItemRecord* bar = FindItemByExe(items, "BAR.EXE");
+    ASSERT_NE(nullptr, foo);
+    ASSERT_NE(nullptr, bar);
+    // Found through the shortcuts, not the DOS walk
+    EXPECT_EQ(LaunchMechanism::WIN9X_RUNONCE_HOOK, foo->launch_mechanism);
+    EXPECT_EQ(LaunchMechanism::WIN9X_RUNONCE_HOOK, bar->launch_mechanism);
+    EXPECT_EQ("GAME", foo->item_type);
+    EXPECT_EQ("APPLICATION", bar->item_type);
+
+    KioskTestRemove(hdd_path.c_str());
+    KioskDatabase::GetInstance().Close();
+}
+
+TEST(KioskCrawlerTest, ScanKeepsAManuallyChangedItemType) {
+    KioskDatabase::GetInstance().Open(":memory:");
+    const std::string hdd_path = KioskHost::GetSessionDispatchImagePath() + ".scan_classify_keep.img";
+    ASSERT_TRUE(MakeClassifyRig(hdd_path, "mach-classify-keep", {
+        {"\\UTILS\\NC", "NC.EXE", ClassifyRigMzBytes()},
+    }));
+
+    ImageCrawler::CrawlSummary sum1;
+    ASSERT_TRUE(ImageCrawler::ScanAndCatalogMachine(KioskDatabase::GetInstance(), "mach-classify-keep", "", sum1));
+    std::vector<CatalogItemRecord> items = KioskDatabase::GetInstance().GetItemsForMachine("mach-classify-keep");
+    const CatalogItemRecord* nc = FindItemByExe(items, "NC.EXE");
+    ASSERT_NE(nullptr, nc);
+    ASSERT_EQ("APPLICATION", nc->item_type);
+
+    // What the Move to Games button does
+    CatalogItemRecord moved = *nc;
+    moved.item_type = "GAME";
+    ASSERT_TRUE(KioskDatabase::GetInstance().UpdateCatalogItem(moved));
+
+    ImageCrawler::CrawlSummary sum2;
+    ASSERT_TRUE(ImageCrawler::ScanAndCatalogMachine(KioskDatabase::GetInstance(), "mach-classify-keep", "", sum2));
+    EXPECT_EQ(0, sum2.newly_inserted);
+    EXPECT_EQ(sum1.total_discovered, sum2.skipped_duplicates);
+    items = KioskDatabase::GetInstance().GetItemsForMachine("mach-classify-keep");
+    nc = FindItemByExe(items, "NC.EXE");
+    ASSERT_NE(nullptr, nc);
+    EXPECT_EQ("GAME", nc->item_type);
+
+    KioskTestRemove(hdd_path.c_str());
+    KioskDatabase::GetInstance().Close();
+}
+
 TEST(KioskDatabasePersistenceTest, DefaultPathAndMachinePersistsAcrossReopen) {
     const std::string def_path = KioskDatabase::GetDefaultDatabasePath();
     EXPECT_FALSE(def_path.empty());

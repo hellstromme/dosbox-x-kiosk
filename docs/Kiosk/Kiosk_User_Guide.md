@@ -190,7 +190,7 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
 
 ### Phase 5: the hub and the New Machine wizard
 1. **Navigation:** start with `-kiosk-skip-countdown`. Move through **Games**, **Applications**, **Machines**, **Media Pool**, **+ New Machine** and **Settings** with the keyboard, then with a controller only (D-pad, `A`, `B`, `LB`/`RB`), then with the mouse. Each input moves the selection once; nothing moves twice.
-2. **Context actions:** select a game and press `M` (or `Start`). **Toggle Favorite**, **Session Media Caddy**, **Set as Default Boot** and **Remove from Catalog...** all work, and **Cancel [Esc/B]** closes the menu.
+2. **Context actions:** select a game and press `M` (or `Start`). **Toggle Favorite**, **Move to Applications / Games**, **Session Media Caddy**, **Set as Default Boot** and **Remove from Catalog...** all work, and **Cancel [Esc/B]** closes the menu.
 3. **Session caddy:** press `C` on a game or machine, bind floppies or CDs to drives, and check the order in which they appear in the runtime overlay.
 4. **New Machine wizard:**
    - **Integrated DOS:** choose an archetype, then **Create Machine**. It appears under **Machines**, and **Boot Machine** reaches a DOS prompt.
@@ -209,7 +209,8 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
 2. A toast reports how many new titles and icons were found (or, when nothing is new, how many were already in the catalog). New titles appear under **Games** or **Applications**, Windows programs with their icons.
 3. Scan again: nothing is added twice.
 4. While the scan runs, launching that machine is refused, and a running guest's image is not scanned.
-5. Known issue: every DOS program without a signature match is filed under **Games**, including word processors and utilities ([Phase 9 backlog](./Phase9_Hardening_Plan.md#backlog-functional-bugs-found-during-testing-outside-the-hardening-refactor)).
+5. **Games or Applications:** a program without a signature match is filed by its name (`WP.EXE`, `NC.EXE`, `QBASIC.EXE` → Applications), then by its nearest known folder (`C:\UTILS`, `C:\WP51` → Applications; `C:\GAMES`, `C:\SIERRA` → Games), then as a game for DOS and an application for Windows. A Windows shortcut under the Start Menu's **Games** folder is a game.
+6. **Move:** if a title lands in the wrong carousel, press **Move to Applications** (or **Move to Games**) in its detail panel or its `M` menu. A rescan keeps the change.
 
 ### Phase 7: GOG and Steam import
 "Mode A" and "Mode B" here are the two **import targets**. They are not the Phase 3 launch kinds.

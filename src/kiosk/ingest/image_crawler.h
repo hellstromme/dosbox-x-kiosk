@@ -152,6 +152,14 @@ public:
         bool has_exact_signature,
         bool is_ignore_signature
     );
+    // "GAME" or "APPLICATION" for a program without a signature match: a known application
+    // executable name first, then the nearest known folder name walking up each of guest_dirs
+    // in turn (e.g. UTILS, WP51 or GAMES, SIERRA), otherwise default_type.
+    static std::string ClassifyItemType(
+        const std::string& exe_name,
+        const std::vector<std::string>& guest_dirs,
+        const std::string& default_type
+    );
 
     // Shortcut & Icon Extractors (public for unit testing)
     static bool ParseWin31GrpBuffer(const uint8_t* data, size_t size, std::vector<Win31GrpItem>& out_items);
