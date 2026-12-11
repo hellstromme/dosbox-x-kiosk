@@ -23,9 +23,10 @@ On this repo CodeRabbit reviews a PR once, when it opens. Every later push gets 
 - a command reply, written as "Review triggered." when it accepts and edited to "Review finished." when done (incremental reviews took 6–15 min);
 - "Review rate limited. … Your next included review will be available in N minutes." Nothing is reviewed;
 - "Already reviewed the last commit": nothing new since its last review;
-- sometimes only the review itself, and once (PR #31) nothing at all.
+- sometimes no reply, only the review: it may also re-run the head's CodeRabbit check (in progress, then success; PR #32);
+- once (PR #31), nothing at all.
 
-The script reads all of these into one verdict. A request counts for the head only if it came after the head's CodeRabbit check: a push made during a review needs its own request.
+The script reads all of these into one verdict. A request counts for the head only if it came after the head's CodeRabbit check: a push made during a review needs its own request. A check that re-runs to success after a request is that request's answer, and the head counts as reviewed.
 
 ## The loop
 

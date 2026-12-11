@@ -103,7 +103,10 @@ function Get-CrState {
     $checkTitle = ""
     foreach ($run in @((Get-GhObject "$base/commits/$head/check-runs?per_page=100").check_runs)) {
         if ($run.name -ne "CodeRabbit") { continue }
-        $check = [pscustomobject]@{ Status = [string]$run.status; Conclusion = [string]$run.conclusion; DoneAt = (ConvertTo-Utc $run.completed_at) }
+        $check = [pscustomobject]@{
+            Status = [string]$run.status; Conclusion = [string]$run.conclusion
+            StartedAt = (ConvertTo-Utc $run.started_at); DoneAt = (ConvertTo-Utc $run.completed_at)
+        }
         $checkTitle = [string]$run.output.title
     }
 
@@ -133,7 +136,14 @@ function Write-CrState($S) {
     }
     Write-Line "CodeRabbit review of head: $(if ($R.ReviewedHead) { 'yes' } else { 'no' })"
     if ($F.Trigger) {
-        $scope = if ($R.RequestForHead) { "after the head's CodeRabbit check" } else { "older than the head's CodeRabbit check" }
+        # A requested review re-runs the head's check, so a check that started after the request
+        # and succeeded is that request's answer (the verdict does not depend on this label)
+        if ($R.RequestForHead) { $scope = "after the head's CodeRabbit check" }
+        elseif (-not $F.Check) { $scope = "older than the head commit" }
+        elseif ($F.Check.Conclusion -eq "success" -and $F.Check.StartedAt -and $F.Trigger.At -le $F.Check.StartedAt) {
+            $scope = "answered by the head's CodeRabbit check, which it re-ran"
+        }
+        else { $scope = "older than the head's CodeRabbit check" }
         Write-Line "Last request: $(Format-Local $F.Trigger.At) '$($F.Trigger.Body.Trim())' by $($S.TriggerBy) ($scope)"
     } else {
         Write-Line "Last request: none"
