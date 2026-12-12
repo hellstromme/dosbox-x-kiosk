@@ -528,6 +528,7 @@ bool ViewCarousel::ConfirmDeleteModal() {
     bool target_reset = false;
     bool changed_meanwhile = false;
     bool container_in_use = false;
+    bool lookup_failed = false;
     bool ok = false;
     {
         KioskDatabase::Transaction tx(db);
@@ -540,16 +541,19 @@ bool ViewCarousel::ConfirmDeleteModal() {
                                     (m_delete_modal_dependents >= 0 &&
                                      static_cast<int>(items.size()) != m_delete_modal_dependents);
                 // An import container goes only once it is empty: an import may have filled it
-                // since the dialog opened
-                MachineRecord mach;
-                container_in_use = !items.empty() && db.GetMachine(m_delete_modal_target_id, mach) &&
-                                   mach.is_container;
-                if (container_in_use) changed_meanwhile = false;
+                // since the dialog opened. With items present, a failed lookup refuses too
+                // ("Could not remove") rather than risk taking a container's games with it
+                if (!items.empty()) {
+                    MachineRecord mach;
+                    if (!db.GetMachine(m_delete_modal_target_id, mach)) lookup_failed = true;
+                    else container_in_use = mach.is_container;
+                }
+                if (container_in_use || lookup_failed) changed_meanwhile = false;
             } else if (m_delete_modal_kind == DeleteTarget::MEDIA) {
                 const int n = db.CountCaddiesUsingMedia(m_delete_modal_target_id);
                 changed_meanwhile = n < 0 || (m_delete_modal_dependents >= 0 && n != m_delete_modal_dependents);
             }
-            if (!changed_meanwhile && !container_in_use) {
+            if (!changed_meanwhile && !container_in_use && !lookup_failed) {
                 switch (m_delete_modal_kind) {
                     case DeleteTarget::CATALOG_ITEM: ok = db.DeleteCatalogItem(m_delete_modal_target_id); break;
                     case DeleteTarget::MACHINE: ok = db.DeleteMachine(m_delete_modal_target_id); break;
