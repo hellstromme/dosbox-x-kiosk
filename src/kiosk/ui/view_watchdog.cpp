@@ -185,27 +185,15 @@ void ViewWatchdog::Render(float remaining_sec) {
         ImGui::ProgressBar(fraction, ImVec2(-1.0f, 28.0f), overlay_buf);
         ImGui::PopStyleColor(2);
 
+        // A legend, not buttons: during the countdown ImGui gets no input, and the first key,
+        // click or button press is handled by KioskManager::HandlePreBootInputEvent
         ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Text, pal.text_muted);
-        ImGui::TextWrapped("Press any key, move the mouse, or press any gamepad button to pause countdown and open the Big-Picture Kiosk Hub.");
+        ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
+        ImGui::TextUnformatted("Enter / A: boot now");
         ImGui::PopStyleColor();
-
-        ImGui::Spacing();
-        ImGui::Spacing();
-
-        // Direct action buttons
-        const float btn_w = (ImGui::GetContentRegionAvail().x - 24.0f) / 3.0f;
-        if (ImGui::Button("Boot Now", ImVec2(btn_w, 36.0f))) {
-            KioskUI::Manager().TriggerDefaultBootAction();
-        }
-        ImGui::SameLine(0.0f, 12.0f);
-        if (ImGui::Button("Open Kiosk Menu", ImVec2(btn_w, 36.0f))) {
-            KioskUI::Manager().CancelWatchdog();
-        }
-        ImGui::SameLine(0.0f, 12.0f);
-        if (ImGui::Button("Exit Kiosk", ImVec2(btn_w, 36.0f))) {
-            KioskUI::Manager().RequestApplianceExit();
-        }
+        ImGui::PushStyleColor(ImGuiCol_Text, pal.text_muted);
+        ImGui::TextWrapped("Any other key, a click or a controller button stops the countdown and opens the Kiosk menu.");
+        ImGui::PopStyleColor();
     }
     ImGui::End();
 

@@ -76,6 +76,7 @@ public:
     // any screen.
     void PollBackgroundJobs();
     bool IsContextModalOpen() const { return m_show_context_modal; }
+    bool IsFilePickerOpen() const { return m_show_file_picker; }
 
 private:
     ViewCarousel() = default;

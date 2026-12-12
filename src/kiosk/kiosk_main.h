@@ -84,7 +84,8 @@ public:
     void UpdateWatchdog(float delta_sec);
     void CancelWatchdog();
 
-    // Input & Pre-Boot Routing
+    // Input & Pre-Boot Routing. During the countdown, Enter or controller A boots the default
+    // action now and any other intentional input opens the hub; true when the event was used.
     bool HandlePreBootInputEvent(const SDL_Event& event);
     static bool IsIntentionalUserInput(const SDL_Event& event);
     bool IsOverlayHotkeyEvent(const SDL_Event& event, const uint8_t* kb_state) const;

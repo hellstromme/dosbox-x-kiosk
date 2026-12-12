@@ -121,6 +121,7 @@ void RuntimeOverlay::ToggleViewMode() {
     m_view_mode = (m_view_mode == CaddyViewMode::SKEUOMORPHIC)
                       ? CaddyViewMode::LIST
                       : CaddyViewMode::SKEUOMORPHIC;
+    m_focus_selected_card = true; // Keep focus on the same disk in the other view
     LOG_MSG("KIOSK Overlay: Toggled CaddyViewMode to %s.",
             (m_view_mode == CaddyViewMode::SKEUOMORPHIC) ? "SKEUOMORPHIC" : "LIST");
 }
@@ -129,6 +130,7 @@ void RuntimeOverlay::OnEnterOverlay() {
     m_session_caddy.clear();
     m_global_pool_cache.clear();
     m_selected_caddy_index = 0;
+    m_focus_selected_card = true;
     m_caddy_scroll_key = CaddyScrollKey();
     m_show_global_pool_drawer = false;
     m_status_message = "Select a diskette or CD-ROM to hot-swap, or press V / F2 / Gamepad Y to switch views.";
@@ -492,22 +494,6 @@ bool RuntimeOverlay::HandleInputEvent(const SDL_Event& event) {
             ToggleViewMode();
             return true;
         }
-        if (!m_session_caddy.empty()) {
-            if (sym == SDLK_LEFT) {
-                m_selected_caddy_index = (m_selected_caddy_index <= 0)
-                                             ? static_cast<int>(m_session_caddy.size() - 1)
-                                             : (m_selected_caddy_index - 1);
-                return true;
-            }
-            if (sym == SDLK_RIGHT) {
-                m_selected_caddy_index = (m_selected_caddy_index + 1) % static_cast<int>(m_session_caddy.size());
-                return true;
-            }
-            if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER) {
-                PerformHotSwapCaddySlot(static_cast<size_t>(m_selected_caddy_index));
-                return true;
-            }
-        }
     } else if (event.type == SDL_CONTROLLERBUTTONDOWN) {
         if (event.cbutton.button == SDL_CONTROLLER_BUTTON_Y) {
             ToggleViewMode();
@@ -516,22 +502,6 @@ bool RuntimeOverlay::HandleInputEvent(const SDL_Event& event) {
         if (event.cbutton.button == SDL_CONTROLLER_BUTTON_B) {
             KioskUI::Manager().ResumeEmulation();
             return true;
-        }
-        if (!m_session_caddy.empty()) {
-            if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_LEFT) {
-                m_selected_caddy_index = (m_selected_caddy_index <= 0)
-                                             ? static_cast<int>(m_session_caddy.size() - 1)
-                                             : (m_selected_caddy_index - 1);
-                return true;
-            }
-            if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
-                m_selected_caddy_index = (m_selected_caddy_index + 1) % static_cast<int>(m_session_caddy.size());
-                return true;
-            }
-            if (event.cbutton.button == SDL_CONTROLLER_BUTTON_A) {
-                PerformHotSwapCaddySlot(static_cast<size_t>(m_selected_caddy_index));
-                return true;
-            }
         }
     }
     return false;
@@ -696,6 +666,7 @@ void RuntimeOverlay::RenderSkeuomorphicShelf() {
         ? ShelfHeightWithPoolDrawer(ImGui::GetContentRegionAvail().y) : -kFooterReserve), true);
 
     if (m_session_caddy.empty()) {
+        m_focus_selected_card = false;
         ImGui::Spacing();
         ImGui::TextDisabled("No disks are pre-assigned to this session caddy.");
         ImGui::TextDisabled("Click '[+] Global Media / USB' above to insert any floppy or CD-ROM image.");
@@ -703,6 +674,10 @@ void RuntimeOverlay::RenderSkeuomorphicShelf() {
         return;
     }
 
+    if (m_selected_caddy_index >= static_cast<int>(m_session_caddy.size())) {
+        m_selected_caddy_index = static_cast<int>(m_session_caddy.size()) - 1;
+    }
+    if (m_selected_caddy_index < 0) m_selected_caddy_index = 0;
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const float card_w = 168.0f;
     const float card_h = 188.0f;
@@ -734,15 +709,21 @@ void RuntimeOverlay::RenderSkeuomorphicShelf() {
         params.target_drive = entry.binding.target_drive;
         params.slot_order = entry.binding.slot_order > 0 ? entry.binding.slot_order : static_cast<int>(i + 1);
         params.is_mounted_active = is_active_in_drive;
-        params.is_selected_focused = (static_cast<int>(i) == m_selected_caddy_index);
+        params.is_selected_focused = false; // Highlighted by its own nav focus (one highlight only)
         params.card_width = card_w;
         params.card_height = card_h;
 
         if (DiskCaddyView::GetInstance().RenderMediaCard(params)) {
             PerformHotSwapCaddySlot(i);
         }
-        if (params.is_selected_focused) {
-            ImGui::SetItemDefaultFocus();
+        if (ImGui::IsItemFocused()) {
+            m_selected_caddy_index = static_cast<int>(i);
+        }
+        if (static_cast<int>(i) == m_selected_caddy_index) {
+            if (m_focus_selected_card) {
+                ImGui::SetKeyboardFocusHere(-1);
+                m_focus_selected_card = false;
+            }
             // Keyboard and gamepad selection never scrolled the shelf, so in a short shelf the
             // selected card's label could stay out of view. Scroll once per selection, shelf
             // resize, or reflow that moves the card (a narrower window puts it on another row).
@@ -768,11 +749,16 @@ void RuntimeOverlay::RenderCompactListView() {
         ? ShelfHeightWithPoolDrawer(ImGui::GetContentRegionAvail().y) : -kFooterReserve), true);
 
     if (m_session_caddy.empty()) {
+        m_focus_selected_card = false;
         ImGui::TextDisabled("No media in session caddy. Open '[+] Global Media / USB' to mount a disk.");
         ImGui::EndChild();
         return;
     }
 
+    if (m_selected_caddy_index >= static_cast<int>(m_session_caddy.size())) {
+        m_selected_caddy_index = static_cast<int>(m_session_caddy.size()) - 1;
+    }
+    if (m_selected_caddy_index < 0) m_selected_caddy_index = 0;
     ImGuiTableFlags table_flags = ImGuiTableFlags_Borders |
                                   ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_ScrollY |
@@ -826,10 +812,18 @@ void RuntimeOverlay::RenderCompactListView() {
             }
 
             ImGui::TableSetColumnIndex(6);
+            // "###": the ID stays the same when the label changes, so focus stays on the row
             std::string btn = (is_active_in_drive ? "Re-Insert" : "Insert Now") +
-                              std::string("##swap_row_") + std::to_string(i);
+                              std::string("###swap_row_") + std::to_string(i);
             if (ImGui::SmallButton(btn.c_str())) {
                 PerformHotSwapCaddySlot(i);
+            }
+            if (ImGui::IsItemFocused()) {
+                m_selected_caddy_index = static_cast<int>(i);
+            }
+            if (static_cast<int>(i) == m_selected_caddy_index && m_focus_selected_card) {
+                ImGui::SetKeyboardFocusHere(-1);
+                m_focus_selected_card = false;
             }
         }
 

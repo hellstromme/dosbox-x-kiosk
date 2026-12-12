@@ -65,16 +65,18 @@ Session files go to `%TEMP%` on Windows (`kiosk_session.conf`, `kiosk_dispatch.i
 
 | Input | Action |
 |---|---|
-| Any key (except the fullscreen keys), mouse click or wheel, mouse movement of 5 px or more, controller button, or a stick pushed past about a quarter of its travel | Stops the countdown and opens the hub. |
-| **Boot Now** / **Open Kiosk Menu** / **Exit Kiosk** buttons | Boot the default action now, open the hub, or quit to the host. |
+| `Enter`, keypad `Enter`, controller `A` | Boots the default action now. |
+| Any other key (except the fullscreen keys), mouse click or wheel, mouse movement of 5 px or more, controller button, or a stick pushed past about a quarter of its travel | Stops the countdown and opens the hub. |
+
+The countdown screen shows these as a legend; it has no buttons.
 
 ### Hub (`STATE_SHELL_INTERACTIVE`)
 
 | Keyboard | Controller | Action |
 |---|---|---|
-| Arrow keys or `W` `A` `S` `D` | D-pad | Move |
+| Arrow keys or `W` `A` `S` `D` | D-pad or left stick (held: repeats) | Move |
 | `Enter`, keypad `Enter`, `Space` | `A` | Launch / confirm |
-| `Esc`, `Backspace` | `B` | Back |
+| `Esc`, `Backspace` | `B` | Back. In a dialog, `Esc` / `B` closes it (the innermost one first); while a text field or a drop-down list is open they close that instead. |
 | `Q` / `Page Up`, `E` / `Page Down`, `Shift+Tab` / `Tab` | `LB` / `RB` | Previous / next tab |
 | `C` | `X` | Session Caddy for the selected item or machine |
 | `V` / `F2` | `Y` | Toggle view (Media Pool) |
@@ -95,8 +97,8 @@ The mouse works everywhere. The header has the tabs, **Quick DOS** (boot plain D
 | Input | Action |
 |---|---|
 | `V` / `F2` / controller `Y` | Shelf view / list view |
-| `Left` / `Right` / D-pad | Move between disks in the session caddy |
-| `Enter` / click a card / controller `A` | Insert the disk into its drive now |
+| Arrow keys / D-pad | Move between the disks and the overlay's buttons (focus starts on the first disk) |
+| `Enter` / `Space` / click / controller `A` | Press what has focus: on a disk card, insert that disk into its drive now |
 | `Esc` / `F12+D` / `F11+O` / controller `B` or `Guide` | Resume the game |
 
 ---

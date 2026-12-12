@@ -68,7 +68,7 @@ Both decisions were taken on December 12, 2026: **D1 uses explicit container mac
 
 | Part | Scope | Findings | Status | Commits / PR |
 |---|---|---|---|---|
-| **A** | Input ownership: modals, overlay, countdown, D-pad repeat | F1, F2, F6, F18 (input) | ⬜ Not started | |
+| **A** | Input ownership: modals, overlay, countdown, D-pad repeat | F1, F2, F6, F18 (input) | 🟡 In review on `fix/kiosk-ui-input-ownership`: Esc/B close modals, overlay nav has one owner (disk cards made navigable), Enter/A boots from the countdown, D-pad/hat/unmapped-axis repeat; code-reviewer findings fixed; 263 kiosk tests (+7) | |
 | **B** | Data safety: delete/remove warnings, container machines, overrides, default target | F3, F4, F7, F21 | ⬜ Not started | |
 | **C** | Carousel selection by id; empty-search Enter | F5, F9 | ⬜ Not started | |
 | **D** | Confirmations and exit wording | F8 | ⬜ Not started (needs A) | |
@@ -115,6 +115,7 @@ Tests: open each carousel modal headlessly (set the flag, render a frame), send 
 - Derive `m_selected_caddy_index` from ImGui focus: in the shelf and list loops, when `ImGui::IsItemFocused()` on a card or row, set the index. Drop the `|| params.is_selected_focused` highlight so only one card looks selected.
 - On `OnEnterOverlay`, set nav focus to the first card (`SetItemDefaultFocus` already runs; make sure it runs on the first frame after entering, not only while the index matches).
 - The Escape handling in the overlay loop (`sdlmain.cpp:5990-5995`) stays as is.
+- Found while implementing: in ImGui 1.93 `InvisibleButton` is left out of navigation unless it is given `ImGuiButtonFlags_EnableNav`, so the disk cards were never reachable by keyboard or gamepad navigation. The arrows moved ImGui focus between the overlay's buttons while the overlay's own selection moved between cards, and Enter both swapped the selected disk and pressed the focused button. `RenderMediaCard` now passes the flag, which also makes the Media Pool cards reachable.
 
 Tests: headless overlay with two caddy entries and a stub media bridge (add a seam if the existing 43 overlay tests do not have one). Inject `ImGuiKey_RightArrow` then `ImGuiKey_Enter` via `io.AddKeyEvent`; assert exactly one hot-swap, of the second entry, and that no footer button fired.
 
