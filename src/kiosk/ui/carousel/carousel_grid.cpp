@@ -250,7 +250,8 @@ void ViewCarousel::DrawProceduralMachineCase(
     draw_list->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), border_col, 8.0f, 0, is_focused ? 3.0f : 1.5f);
 }
 
-void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& selected_idx, float& scroll_offset) {
+void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& selected_idx, std::string& selected_id,
+                                         float& scroll_offset) {
     KioskUI& ui = KioskUI::GetInstance();
     const KioskThemePalette& pal = ui.GetThemePalette();
     const std::vector<MachineRecord>& machines = ui.GetCachedMachines();
@@ -262,13 +263,17 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
     ImGui::SameLine();
     ImGui::SetNextItemWidth(260.0f);
     if (ImGui::InputTextWithHint("##CarouselSearch", "Search titles or developers...", m_search_buf, sizeof(m_search_buf))) {
-        m_search_filter = m_search_buf;
-        selected_idx = 0;
+        // A new filter starts at its first match, on both tabs (they share it); re-filter now so
+        // this frame resolves the selection against the new list
+        const std::string typed = m_search_buf;
+        SetSearchFilter(typed);
+        items = FilterAndSortCatalogItems(ui.GetCachedItems(), item_type, m_search_filter);
     }
     if (!m_search_filter.empty()) {
         ImGui::SameLine();
         if (ImGui::Button("Clear##ClearSearch")) {
             SetSearchFilter("");
+            items = FilterAndSortCatalogItems(ui.GetCachedItems(), item_type, m_search_filter);
         }
     }
     ImGui::SameLine();
@@ -286,6 +291,17 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
 
     ImGui::Spacing();
 
+    if (items.empty() && !m_search_filter.empty()) {
+        // Nothing matches the filter: say so, rather than claim the library is empty
+        ImGui::PushStyleColor(ImGuiCol_Text, pal.text_muted);
+        ImGui::TextWrapped("No %s match \"%s\".", (item_type == "GAME") ? "games" : "applications",
+                           m_search_filter.c_str());
+        ImGui::PopStyleColor();
+        RenderContextActionsModal();
+        RenderCaddyManagerModal();
+        RenderDeleteConfirmModal();
+        return;
+    }
     if (items.empty()) {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.card_bg);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
@@ -321,8 +337,8 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
     }
 
     const int count = static_cast<int>(items.size());
-    if (selected_idx >= count) selected_idx = count - 1;
-    if (selected_idx < 0) selected_idx = 0;
+    const std::vector<std::string> sel_ids = ItemIds(items);
+    ResolveSelection(sel_ids, selected_id, selected_idx);
 
     // Smoothly interpolate horizontal cover-flow scroll toward selected card
     const float card_w = 200.0f;
@@ -367,7 +383,7 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
                 if (selected_idx == i) {
                     KioskUI::Manager().RequestLaunchItem(item.id);
                 } else {
-                    selected_idx = i;
+                    SetSelection(sel_ids, i, selected_id, selected_idx);
                 }
             }
         }
@@ -442,9 +458,8 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
             if (KioskUI::Core().db.SetCatalogItemType(focused.id, focused_is_game ? "APPLICATION" : "GAME")) {
                 ui.InvalidateCatalogCache();
                 ui.ShowToast("Moved '" + title + "' to " + (focused_is_game ? "Applications" : "Games"));
-                // The item leaves this carousel: keep the selection on a remaining neighbour
-                if (selected_idx >= count - 1) selected_idx = count - 2;
-                if (selected_idx < 0) selected_idx = 0;
+                // The item leaves this carousel; next frame the selection moves to the neighbour
+                // now at its position
             } else {
                 ui.ShowToast("Could not move '" + title + "'.");
             }
@@ -475,12 +490,12 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
 }
 
 void ViewCarousel::RenderGamesTab() {
-    RenderCatalogCarousel("GAME", m_selected_game_idx, m_game_scroll_offset);
+    RenderCatalogCarousel("GAME", m_selected_game_idx, m_selected_game_id, m_game_scroll_offset);
     RenderImportArchiveModal();
 }
 
 void ViewCarousel::RenderApplicationsTab() {
-    RenderCatalogCarousel("APPLICATION", m_selected_app_idx, m_app_scroll_offset);
+    RenderCatalogCarousel("APPLICATION", m_selected_app_idx, m_selected_app_id, m_app_scroll_offset);
     RenderImportArchiveModal();
 }
 
@@ -489,9 +504,9 @@ void ViewCarousel::RenderMachinesTab() {
     const KioskThemePalette& pal = ui.GetThemePalette();
     const std::vector<MachineRecord>& machines = ui.GetCachedMachines();
 
-    const int total = static_cast<int>(machines.size()) + 1; // index 0 = Quick Start Default DOSBox-X
-    if (m_selected_machine_idx >= total) m_selected_machine_idx = total - 1;
-    if (m_selected_machine_idx < 0) m_selected_machine_idx = 0;
+    const std::vector<std::string> slot_ids = MachineSlotIds(machines); // index 0 = Quick Start Default DOSBox-X
+    const int total = static_cast<int>(slot_ids.size());
+    ResolveSelection(slot_ids, m_selected_machine_id, m_selected_machine_idx);
 
     ImGui::PushStyleColor(ImGuiCol_Text, pal.text_muted);
     ImGui::Text("Select a retro computer to boot cleanly to its DOS prompt or Windows desktop (%u custom machines).",
@@ -552,7 +567,7 @@ void ViewCarousel::RenderMachinesTab() {
                         KioskUI::Manager().RequestLaunchMachine(mach.id);
                     }
                 } else {
-                    m_selected_machine_idx = i;
+                    SetSelection(slot_ids, i, m_selected_machine_id, m_selected_machine_idx);
                 }
             }
         }

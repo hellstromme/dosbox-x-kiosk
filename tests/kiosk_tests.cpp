@@ -5609,6 +5609,97 @@ TEST(KioskShellModalTest, DeleteDialogsNameWhatElseIsRemoved) {
     db.Close();
 }
 
+// Kiosk UI remediation Part C (F5, F9): the carousel selection follows its item by id when the
+// list re-sorts, and Enter on a search that matches nothing does nothing
+TEST(KioskShellModalTest, CarouselSelectionFollowsItsItem) {
+    KioskDatabase& db = KioskDatabase::GetInstance();
+    ASSERT_TRUE(db.Open(":memory:"));
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+    ViewCarousel& carousel = ViewCarousel::GetInstance();
+    carousel.SetSearchFilter("");
+
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-alpha", "Alpha Rig")));
+    const char* titles[6] = {"Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"};
+    const char* ids[6] = {"g-a", "g-b", "g-c", "g-d", "g-e", "g-f"};
+    for (int i = 0; i < 6; ++i) ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem(ids[i], "m-alpha", titles[i])));
+    ui.InvalidateCatalogCache();
+    ui.EnsureCatalogCacheLoaded();
+    auto selected_game = [&]() {
+        const std::vector<CatalogItemRecord> list =
+            ViewCarousel::FilterAndSortCatalogItems(ui.GetCachedItems(), "GAME", carousel.GetSearchFilter());
+        const int idx = carousel.GetSelectedGameIndex();
+        return (idx >= 0 && idx < static_cast<int>(list.size())) ? list[static_cast<size_t>(idx)].id : std::string();
+    };
+    auto act = [&](KioskInputAction a) {
+        const bool handled = carousel.HandleAction(KioskHubTab::GAMES, a);
+        ui.EnsureCatalogCacheLoaded(); // As ProcessPendingInputActions does before each action
+        return handled;
+    };
+
+    EXPECT_EQ(selected_game(), "g-a");
+    for (int i = 0; i < 4; ++i) EXPECT_TRUE(act(KioskInputAction::NAV_RIGHT));
+    EXPECT_EQ(carousel.GetSelectedGameIndex(), 4);
+    EXPECT_EQ(selected_game(), "g-e");
+
+    // Favorite moves Echo to the front; the selection goes with it
+    EXPECT_TRUE(act(KioskInputAction::ACTION_FAVORITE));
+    EXPECT_EQ(carousel.GetSelectedGameIndex(), 0);
+    EXPECT_EQ(selected_game(), "g-e");
+    // A second F unfavorites Echo, not whatever moved into position 4
+    EXPECT_TRUE(act(KioskInputAction::ACTION_FAVORITE));
+    CatalogItemRecord rec;
+    ASSERT_TRUE(db.GetItem("g-e", rec));
+    EXPECT_FALSE(rec.is_favorite);
+    ASSERT_TRUE(db.GetItem("g-d", rec));
+    EXPECT_FALSE(rec.is_favorite);
+    EXPECT_EQ(selected_game(), "g-e");
+    EXPECT_EQ(carousel.GetSelectedGameIndex(), 4);
+
+    // An item that sorts before the selection (a scan or import) keeps the selection
+    ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem("g-0", "m-alpha", "Aardvark")));
+    ui.InvalidateCatalogCache();
+    ui.EnsureCatalogCacheLoaded();
+    EXPECT_EQ(carousel.GetSelectedGameIndex(), 5);
+    EXPECT_EQ(selected_game(), "g-e");
+
+    // When the selected item goes, its neighbour at the same position takes over
+    ASSERT_TRUE(db.DeleteCatalogItem("g-e"));
+    ui.InvalidateCatalogCache();
+    ui.EnsureCatalogCacheLoaded();
+    EXPECT_EQ(selected_game(), "g-f");
+    EXPECT_TRUE(act(KioskInputAction::NAV_LEFT));
+    EXPECT_EQ(selected_game(), "g-d");
+
+    // F9: Enter on a filter that matches nothing neither launches nor changes anything
+    const KioskState before = mgr.GetState();
+    carousel.SetSearchFilter("zzz-no-match");
+    EXPECT_FALSE(act(KioskInputAction::ACTION_CONFIRM));
+    EXPECT_EQ(mgr.GetState(), before);
+    carousel.SetSearchFilter("");
+    EXPECT_EQ(selected_game(), "g-0") << "a new filter starts at its first match";
+
+    // Machines: same, with the Quick Start shell as slot 0
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-zeta", "Zeta Rig")));
+    ui.InvalidateCatalogCache();
+    ui.EnsureCatalogCacheLoaded();
+    for (int i = 0; i < 4 && carousel.GetSelectedMachineIndex() != 2; ++i) {
+        carousel.HandleAction(KioskHubTab::MACHINES, KioskInputAction::NAV_RIGHT);
+    }
+    ASSERT_EQ(carousel.GetSelectedMachineIndex(), 2); // default, Alpha Rig, Zeta Rig
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-beta", "Beta Rig")));
+    ui.InvalidateCatalogCache();
+    ui.EnsureCatalogCacheLoaded();
+    EXPECT_EQ(carousel.GetSelectedMachineIndex(), 3) << "Zeta Rig stays selected after Beta Rig sorts before it";
+
+    carousel.ResetTransientModals();
+    mgr.Shutdown();
+    db.Close();
+}
+
 TEST(KioskCarouselTest, ValidatesDriveMediaCompatibilityAndComputesMaxSlotOrder) {
     EXPECT_TRUE(ViewCarousel::IsMediaCompatibleWithDrive("FLOPPY_35_1440K", "A"));
     EXPECT_TRUE(ViewCarousel::IsMediaCompatibleWithDrive("FLOPPY_525_360K", "B"));

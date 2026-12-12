@@ -32,8 +32,85 @@ ViewCarousel::~ViewCarousel() {
 void ViewCarousel::SetSearchFilter(const std::string& filter) {
     m_search_filter = filter;
     std::snprintf(m_search_buf, sizeof(m_search_buf), "%s", filter.c_str());
+    // A new filter starts at its first match
     m_selected_game_idx = 0;
     m_selected_app_idx = 0;
+    m_selected_game_id.clear();
+    m_selected_app_id.clear();
+}
+
+int ViewCarousel::ResolveSelection(const std::vector<std::string>& ids, std::string& sel_id, int& sel_idx) {
+    if (ids.empty()) {
+        sel_idx = 0;
+        return -1;
+    }
+    if (!sel_id.empty()) {
+        for (size_t i = 0; i < ids.size(); ++i) {
+            if (ids[i] == sel_id) {
+                sel_idx = static_cast<int>(i);
+                return sel_idx;
+            }
+        }
+    }
+    const int count = static_cast<int>(ids.size());
+    if (sel_idx >= count) sel_idx = count - 1;
+    if (sel_idx < 0) sel_idx = 0;
+    sel_id = ids[static_cast<size_t>(sel_idx)];
+    return sel_idx;
+}
+
+void ViewCarousel::SetSelection(const std::vector<std::string>& ids, int idx, std::string& sel_id, int& sel_idx) {
+    if (idx < 0 || idx >= static_cast<int>(ids.size())) return;
+    sel_idx = idx;
+    sel_id = ids[static_cast<size_t>(idx)];
+}
+
+std::vector<std::string> ViewCarousel::ItemIds(const std::vector<CatalogItemRecord>& items) {
+    std::vector<std::string> ids;
+    ids.reserve(items.size());
+    for (size_t i = 0; i < items.size(); ++i) ids.push_back(items[i].id);
+    return ids;
+}
+
+std::vector<std::string> ViewCarousel::MachineSlotIds(const std::vector<MachineRecord>& machines) {
+    std::vector<std::string> ids;
+    ids.reserve(machines.size() + 1);
+    ids.push_back("default"); // The Quick Start shell
+    for (size_t i = 0; i < machines.size(); ++i) ids.push_back(machines[i].id);
+    return ids;
+}
+
+int ViewCarousel::SelectedCatalogIndex(const std::string& item_type, const std::string& sel_id, int sel_idx) const {
+    std::string id = sel_id;
+    int idx = sel_idx;
+    ResolveSelection(ItemIds(FilterAndSortCatalogItems(KioskUI::GetInstance().GetCachedItems(), item_type,
+                                                       m_search_filter)),
+                     id, idx);
+    return idx;
+}
+
+void ViewCarousel::SyncSelections() {
+    const KioskUI& ui = KioskUI::GetInstance();
+    ResolveSelection(ItemIds(FilterAndSortCatalogItems(ui.GetCachedItems(), "GAME", m_search_filter)),
+                     m_selected_game_id, m_selected_game_idx);
+    ResolveSelection(ItemIds(FilterAndSortCatalogItems(ui.GetCachedItems(), "APPLICATION", m_search_filter)),
+                     m_selected_app_id, m_selected_app_idx);
+    ResolveSelection(MachineSlotIds(ui.GetCachedMachines()), m_selected_machine_id, m_selected_machine_idx);
+}
+
+int ViewCarousel::GetSelectedGameIndex() const {
+    return SelectedCatalogIndex("GAME", m_selected_game_id, m_selected_game_idx);
+}
+
+int ViewCarousel::GetSelectedAppIndex() const {
+    return SelectedCatalogIndex("APPLICATION", m_selected_app_id, m_selected_app_idx);
+}
+
+int ViewCarousel::GetSelectedMachineIndex() const {
+    std::string id = m_selected_machine_id;
+    int idx = m_selected_machine_idx;
+    ResolveSelection(MachineSlotIds(KioskUI::GetInstance().GetCachedMachines()), id, idx);
+    return idx;
 }
 
 void ViewCarousel::ResetTransientModals() {
@@ -73,23 +150,25 @@ bool ViewCarousel::HandleAction(KioskHubTab active_tab, KioskInputAction action)
         const std::string type = (active_tab == KioskHubTab::GAMES) ? "GAME" : "APPLICATION";
         std::vector<CatalogItemRecord> items = FilterAndSortCatalogItems(ui.GetCachedItems(), type, m_search_filter);
         int& sel = (active_tab == KioskHubTab::GAMES) ? m_selected_game_idx : m_selected_app_idx;
+        std::string& sel_id = (active_tab == KioskHubTab::GAMES) ? m_selected_game_id : m_selected_app_id;
         if (items.empty()) {
-            if (action == KioskInputAction::ACTION_CONFIRM) {
+            // The empty library offers Quick DOS; a search that matches nothing does nothing
+            if (action == KioskInputAction::ACTION_CONFIRM && m_search_filter.empty()) {
                 KioskUI::Manager().RequestDefaultDosboxLaunch();
                 return true;
             }
             return false;
         }
+        const std::vector<std::string> ids = ItemIds(items);
         const int count = static_cast<int>(items.size());
-        if (sel >= count) sel = count - 1;
-        if (sel < 0) sel = 0;
+        ResolveSelection(ids, sel_id, sel);
 
         if (action == KioskInputAction::NAV_LEFT) {
-            sel = (sel - 1 + count) % count;
+            SetSelection(ids, (sel - 1 + count) % count, sel_id, sel);
             return true;
         }
         if (action == KioskInputAction::NAV_RIGHT) {
-            sel = (sel + 1) % count;
+            SetSelection(ids, (sel + 1) % count, sel_id, sel);
             return true;
         }
         if (action == KioskInputAction::ACTION_CONFIRM) {
@@ -126,16 +205,16 @@ bool ViewCarousel::HandleAction(KioskHubTab active_tab, KioskInputAction action)
     } else if (active_tab == KioskHubTab::MACHINES) {
         const std::vector<MachineRecord>& machines = ui.GetCachedMachines();
         // Virtual slot 0 = Quick Start Default DOSBox-X; 1..N = custom machines
-        const int total = static_cast<int>(machines.size()) + 1;
-        if (m_selected_machine_idx >= total) m_selected_machine_idx = total - 1;
-        if (m_selected_machine_idx < 0) m_selected_machine_idx = 0;
+        const std::vector<std::string> ids = MachineSlotIds(machines);
+        const int total = static_cast<int>(ids.size());
+        ResolveSelection(ids, m_selected_machine_id, m_selected_machine_idx);
 
         if (action == KioskInputAction::NAV_LEFT) {
-            m_selected_machine_idx = (m_selected_machine_idx - 1 + total) % total;
+            SetSelection(ids, (m_selected_machine_idx - 1 + total) % total, m_selected_machine_id, m_selected_machine_idx);
             return true;
         }
         if (action == KioskInputAction::NAV_RIGHT) {
-            m_selected_machine_idx = (m_selected_machine_idx + 1) % total;
+            SetSelection(ids, (m_selected_machine_idx + 1) % total, m_selected_machine_id, m_selected_machine_idx);
             return true;
         }
         if (action == KioskInputAction::ACTION_CONFIRM) {
