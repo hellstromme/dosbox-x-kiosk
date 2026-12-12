@@ -68,8 +68,8 @@ Both decisions were taken on December 12, 2026: **D1 uses explicit container mac
 
 | Part | Scope | Findings | Status | Commits / PR |
 |---|---|---|---|---|
-| **A** | Input ownership: modals, overlay, countdown, D-pad repeat | F1, F2, F6, F18 (input) | 🟡 In review on `fix/kiosk-ui-input-ownership`: Esc/B close modals, overlay nav has one owner (disk cards made navigable), Enter/A boots from the countdown, D-pad/hat/unmapped-axis repeat; code-reviewer findings fixed; 263 kiosk tests (+7) | |
-| **B** | Data safety: delete/remove warnings, container machines, overrides, default target | F3, F4, F7, F21 | ⬜ Not started | |
+| **A** | Input ownership: modals, overlay, countdown, D-pad repeat | F1, F2, F6, F18 (input) | ✅ Merged: Esc/B close modals, overlay nav has one owner (disk cards made navigable), Enter/A boots from the countdown, D-pad/hat/unmapped-axis repeat; 263 kiosk tests (+7) | `bbbf0a63d`, PR #41 |
+| **B** | Data safety: delete/remove warnings, container machines, overrides, default target | F3, F4, F7, F21 | 🟡 In review on `fix/kiosk-ui-data-safety`: schema v4 `machines.is_container` (migrated by the D1 rule, plus no hard disk), imports reuse containers only, one delete dialog that names dependents (machines, items, pool images), hardware change keeps overrides in one transaction, auto-boot resets when its target goes; 267 kiosk tests (+4) | |
 | **C** | Carousel selection by id; empty-search Enter | F5, F9 | ⬜ Not started | |
 | **D** | Confirmations and exit wording | F8 | ⬜ Not started (needs A) | |
 | **E** | 10-foot readability: font, scale, sizes | F10 | ⬜ Not started | |
@@ -140,6 +140,7 @@ Tests: extend the router tests with held D-pad and hat sequences and timestamps.
 - Schema: add `machines.is_container INTEGER NOT NULL DEFAULT 0`, bump `kSchemaVersion`, and migrate with the rule in D1 inside the existing migration transaction.
 - `MachineRecord.is_container`; `GetOrCreateContainerMachine` matches `is_container = 1` only and creates containers with it set.
 - Machines tab: list containers in a collapsed "Import containers" section after user machines; no Delete button while `CountCatalogItemsForMachine(id) > 0`.
+- *As built:* the Machines tab is a single carousel, so containers sort after user machines (`GetAllMachines`) with an "Import container: N imported items" note instead of a collapsed section. The migration also requires no hard disk image, which the importer never sets, and at least one imported item: an empty machine with the importer's name is left a user machine (PR #42 review). The delete refuses an import container that an import filled after its dialog opened. The pool-image count is `CountCaddiesUsingMedia` (distinct games and machines, not bindings).
 
 **B2. Honest delete dialog (F3).**
 - When the delete modal opens (not per frame), load the number and first few titles of catalog items on the machine (`KioskDatabase::GetCatalogItemsForMachine` or a count query).

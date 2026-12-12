@@ -810,7 +810,10 @@ std::string ArchiveImporter::GetOrCreateContainerMachine(
 
     std::vector<MachineRecord> machines = db.GetAllMachines();
     for (size_t i = 0; i < machines.size(); ++i) {
-        if (machines[i].boot_mode == BootMode::INTEGRATED_DOS &&
+        // Containers only: a user's own Integrated DOS machine with the same hardware is theirs
+        // to delete or change, and must not collect imported games
+        if (machines[i].is_container &&
+            machines[i].boot_mode == BootMode::INTEGRATED_DOS &&
             machines[i].archetype_id == archetype_id &&
             machines[i].custom_conf_overrides == custom_conf_overrides) {
             return machines[i].id;
@@ -826,6 +829,7 @@ std::string ArchiveImporter::GetOrCreateContainerMachine(
     tpl.boot_mode = BootMode::INTEGRATED_DOS;
     tpl.os_installed = true;
     tpl.custom_conf_overrides = custom_conf_overrides;
+    tpl.is_container = true;
     if (!db.InsertMachine(tpl)) {
         return "";
     }

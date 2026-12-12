@@ -60,6 +60,9 @@ public:
     static bool IsMediaCompatibleWithDrive(const std::string& media_type, const std::string& target_drive);
     static int ComputeNextSlotOrder(const std::vector<CaddyBindingRecord>& bindings, const std::string& target_drive);
     static bool MatchesFilePickerFilter(const std::string& filename, FilePickerTarget target);
+    // Moves an imported item to the container for archetype_id that has the same settings
+    // overrides as its current machine (creating it if needed), in one transaction
+    static bool MoveItemToArchetype(KioskDatabase& db, const std::string& item_id, const std::string& archetype_id);
     static MediaAddStatus AddMediaFileToPool(const std::string& file_path, std::string& out_label, const std::string& media_group = "");
     static int AddMultipleMediaFilesToPool(const std::vector<std::string>& paths, int& out_already_exists, int& out_failed, const std::string& media_group = "");
 
@@ -77,6 +80,17 @@ public:
     void PollBackgroundJobs();
     bool IsContextModalOpen() const { return m_show_context_modal; }
     bool IsFilePickerOpen() const { return m_show_file_picker; }
+
+    // What the delete confirmation removes. Opening it loads, once, what else would go with the
+    // target (the items on a machine, the caddies that use a pool image), so the dialog says so.
+    enum class DeleteTarget { CATALOG_ITEM, MACHINE, MEDIA };
+    void OpenDeleteModal(DeleteTarget kind, const std::string& id, const std::string& name);
+    bool IsDeleteModalOpen() const { return m_show_delete_modal; }
+    std::string GetDeleteModalMessage() const;
+    std::string GetDeleteModalConfirmLabel() const;
+    // Removes the target, then clears the default boot target if it is gone; the dialog's
+    // confirm button calls this. False if the database refused the delete.
+    bool ConfirmDeleteModal();
 
 private:
     ViewCarousel() = default;
@@ -158,9 +172,11 @@ private:
 
     // Delete confirmation modal state
     bool m_show_delete_modal = false;
-    bool m_delete_modal_is_item = false;
+    DeleteTarget m_delete_modal_kind = DeleteTarget::CATALOG_ITEM;
     std::string m_delete_modal_target_id;
     std::string m_delete_modal_target_name;
+    int m_delete_modal_dependents = 0;                  // Items on the machine / caddies using the image; -1 unknown
+    std::vector<std::string> m_delete_modal_dependent_titles; // The first few item titles (machines only)
 
     // GOG / Steam archive import modal state
     bool m_show_import_modal = false;

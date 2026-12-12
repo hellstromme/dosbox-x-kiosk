@@ -205,6 +205,10 @@ struct MachineRecord {
     std::string custom_conf_overrides;        // JSON or INI delta
     std::string last_booted_at;
     std::string created_at;
+    // A shared machine that archive imports attach games to (schema v4). Only containers are
+    // reused by ArchiveImporter::GetOrCreateContainerMachine; a user's machine never is.
+    // Set when the row is inserted; UpdateMachine leaves it as it is.
+    bool is_container = false;
 };
 
 struct CatalogItemRecord {

@@ -205,6 +205,8 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
 5. **Default boot:** **Set as Default Boot** on a game, then restart without `-kiosk-skip-countdown`; the countdown boots that game.
 6. **Fullscreen:** `Alt+Enter`, `F11`, or the header button switch between fullscreen and a window.
 7. **Remove:** **Remove** on a game asks for confirmation and removes only the catalog entry; disk image files are left alone.
+8. **Delete a machine:** **Delete** on a machine with games or applications on it names how many go with it and the first few titles ("Delete machine and N items"); disk image files are left alone. If the auto-boot target was the machine or one of its items, a toast says auto-boot now starts the default DOSBox-X shell.
+9. **Remove a pool image:** **Remove** in the Media Pool list, or **Remove from Pool...** in **Edit**, asks first, and says how many games or machines have the image in their caddy and will lose it.
 
 ### Phase 6: Scan Software
 1. On **Machines**, select a real-HDD machine whose image has DOS or Windows programs installed, and press **Scan Software**. The scan runs in the background: the hub stays responsive, and the button is disabled until it finishes.
@@ -218,7 +220,9 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
 "Mode A" and "Mode B" here are the two **import targets**. They are not the Phase 3 launch kinds.
 
 1. On **Games** (or **Media Pool**) press **Import GOG / Steam**. The source can be a GOG offline installer (`setup_*.exe`: the appliance image includes `innoextract`; a desktop build needs it on `PATH`), a Steam DOS/Win9x `.zip`, or an unpacked game folder. **Browse...** opens the kiosk's own file picker, so the hub stays fullscreen.
-2. **Mode A: Appliance Container** creates an Integrated DOS machine for the game. **Start Import** runs in the background; when it finishes, the game is under **Games** with its cover icon, and its CDs and floppies are in the media pool and bound to its caddy.
+2. **Mode A: Appliance Container** attaches the game to a shared **import container**: an Integrated DOS machine named "<hardware> (Container)" that only imports use, never a machine you made yourself. **Start Import** runs in the background; when it finishes, the game is under **Games** with its cover icon, and its CDs and floppies are in the media pool and bound to its caddy.
+   - **Machines** lists import containers after your own machines, with how many imported items each holds. A container has no **Delete** button while any imported item is on it.
+   - Changing an imported game's **Hardware Configuration** (its `M` menu) moves it to a container with that hardware and keeps the game's own settings from its `.conf`.
 3. **Mode B: Inject into Machine HDD** copies the game into an existing real-HDD machine's image (create one with **+ New Machine** first). Launch the game: it runs from `C:` inside that guest.
 4. **Failure leaves nothing behind:** import a damaged archive. No half-imported game, pool file or catalog row remains, and a Mode B target image is unchanged. Exiting the kiosk during a GOG installer import stops `innoextract`, with the same result.
 5. Launch an imported game whose title or folder contains unusual characters. The launch either works or is refused with a message; it never runs a mangled command.

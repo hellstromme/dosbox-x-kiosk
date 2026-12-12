@@ -1324,17 +1324,23 @@ bool KioskDatabase::ReadUserVersionInternal(int& out_version) {
 
 // Files from before versioning may lack media_pool.media_group; add it only when missing
 bool KioskDatabase::EnsureMediaGroupColumnInternal() {
+    return EnsureColumnInternal("media_pool", "media_group", "ALTER TABLE media_pool ADD COLUMN media_group TEXT DEFAULT '';");
+}
+
+// Runs add_sql unless table already has column
+bool KioskDatabase::EnsureColumnInternal(const char* table, const char* column, const char* add_sql) {
+    const std::string pragma = std::string("PRAGMA table_info(") + table + ");";
     sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, "PRAGMA table_info(media_pool);", -1, &stmt, nullptr) != SQLITE_OK) return false;
+    if (sqlite3_prepare_v2(m_db, pragma.c_str(), -1, &stmt, nullptr) != SQLITE_OK) return false;
     bool found = false;
     int rc = SQLITE_ROW;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         const unsigned char* name = sqlite3_column_text(stmt, 1);
-        if (name && std::strcmp(reinterpret_cast<const char*>(name), "media_group") == 0) found = true;
+        if (name && std::strcmp(reinterpret_cast<const char*>(name), column) == 0) found = true;
     }
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE) return false;
-    return found || ExecuteSqlInternal("ALTER TABLE media_pool ADD COLUMN media_group TEXT DEFAULT '';");
+    return found || ExecuteSqlInternal(add_sql);
 }
 
 // Brings the schema to kSchemaVersion in one transaction, so a failure leaves the file as it
@@ -1343,6 +1349,7 @@ bool KioskDatabase::EnsureMediaGroupColumnInternal() {
 // kSchemaVersion. A file already current is not re-checked: a table dropped from it stays dropped.
 // v2: kiosk_meta with a random catalog_id (the identity a Mode B journal names).
 // v3: kiosk_publications, the receipts that settle a Mode B journal (see GetPublicationState).
+// v4: machines.is_container, so imports stop attaching games to a user's own machine.
 namespace {
 // 128 random bits as hex (hex only, so it is safe to splice into the migration SQL)
 std::string NewCatalogId() {
@@ -1398,6 +1405,23 @@ KioskDbFallback KioskDatabase::MigrateSchemaInternal() {
                 " tag TEXT PRIMARY KEY,"
                 " state TEXT NOT NULL CHECK (state IN ('PENDING', 'PUBLISHED')),"
                 " created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);");
+        }
+        if (ok && version < 4) {
+            // Mark as containers only the machines the importer made: its " (Container)" name,
+            // Integrated DOS with no hard disk, at least one imported (INTEGRATED_AUTOEXEC) item and
+            // no other kind. An empty machine with that name is ambiguous and stays a user machine
+            // (the next import makes a fresh container); so does a user's machine that already
+            // hosts imported games. The delete dialog lists what removing either takes with it.
+            ok = EnsureColumnInternal("machines", "is_container",
+                                      "ALTER TABLE machines ADD COLUMN is_container BOOLEAN NOT NULL DEFAULT 0;") &&
+                 ExecuteSqlInternal(
+                     "UPDATE machines SET is_container = 1"
+                     " WHERE boot_mode = 'INTEGRATED_DOS'"
+                     " AND substr(display_name, -12) = ' (Container)'"
+                     " AND (primary_hdd_path IS NULL OR primary_hdd_path = '')"
+                     " AND EXISTS (SELECT 1 FROM catalog_items c WHERE c.machine_id = machines.id)"
+                     " AND NOT EXISTS (SELECT 1 FROM catalog_items c WHERE c.machine_id = machines.id"
+                     "                 AND c.launch_mechanism <> 'INTEGRATED_AUTOEXEC');");
         }
         if (ok && version != kSchemaVersion) {
             const std::string set_version = "PRAGMA user_version = " + std::to_string(kSchemaVersion) + ";";
@@ -1534,7 +1558,7 @@ std::vector<MachineRecord> KioskDatabase::GetAllMachines() {
 
     const char* sql = "SELECT id, display_name, archetype_id, archetype_tier, os_id, "
                       "os_installed, boot_mode, primary_hdd_path, primary_hdd_chs, "
-                      "custom_conf_overrides, last_booted_at, created_at FROM machines ORDER BY display_name ASC;";
+                      "custom_conf_overrides, last_booted_at, created_at, is_container FROM machines ORDER BY is_container ASC, display_name ASC;";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return list;
 
@@ -1552,6 +1576,7 @@ std::vector<MachineRecord> KioskDatabase::GetAllMachines() {
         m.custom_conf_overrides = ColumnTextSafe(stmt, 9);
         m.last_booted_at = ColumnTextSafe(stmt, 10);
         m.created_at = ColumnTextSafe(stmt, 11);
+        m.is_container = sqlite3_column_int(stmt, 12) != 0;
         list.push_back(m);
     }
     sqlite3_finalize(stmt);
@@ -1622,7 +1647,7 @@ bool KioskDatabase::GetMachine(const std::string& id, MachineRecord& out_machine
 
     const char* sql = "SELECT id, display_name, archetype_id, archetype_tier, os_id, "
                       "os_installed, boot_mode, primary_hdd_path, primary_hdd_chs, "
-                      "custom_conf_overrides, last_booted_at, created_at FROM machines WHERE id = ?;";
+                      "custom_conf_overrides, last_booted_at, created_at, is_container FROM machines WHERE id = ?;";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
 
@@ -1641,6 +1666,7 @@ bool KioskDatabase::GetMachine(const std::string& id, MachineRecord& out_machine
         out_machine.custom_conf_overrides = ColumnTextSafe(stmt, 9);
         out_machine.last_booted_at = ColumnTextSafe(stmt, 10);
         out_machine.created_at = ColumnTextSafe(stmt, 11);
+        out_machine.is_container = sqlite3_column_int(stmt, 12) != 0;
         found = true;
     }
     sqlite3_finalize(stmt);
@@ -1652,8 +1678,8 @@ bool KioskDatabase::InsertMachine(const MachineRecord& machine) {
     if (!m_db || TxLostInternal() || machine.id.empty()) return false;
 
     const char* sql = "INSERT INTO machines (id, display_name, archetype_id, archetype_tier, os_id, "
-                      "os_installed, boot_mode, primary_hdd_path, primary_hdd_chs, custom_conf_overrides) "
-                      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+                      "os_installed, boot_mode, primary_hdd_path, primary_hdd_chs, custom_conf_overrides, is_container) "
+                      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
 
@@ -1667,6 +1693,7 @@ bool KioskDatabase::InsertMachine(const MachineRecord& machine) {
     BindTextOrNull(stmt, 8, machine.primary_hdd_path);
     BindTextOrNull(stmt, 9, machine.primary_hdd_chs);
     BindTextOrNull(stmt, 10, machine.custom_conf_overrides);
+    sqlite3_bind_int(stmt, 11, machine.is_container ? 1 : 0);
 
     int rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
@@ -1690,8 +1717,8 @@ bool KioskDatabase::InsertMachineWithBindings(
     bool ok = true;
     {
         const char* sql = "INSERT INTO machines (id, display_name, archetype_id, archetype_tier, os_id, "
-                          "os_installed, boot_mode, primary_hdd_path, primary_hdd_chs, custom_conf_overrides) "
-                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+                          "os_installed, boot_mode, primary_hdd_path, primary_hdd_chs, custom_conf_overrides, is_container) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
         sqlite3_stmt* stmt = nullptr;
         if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
             ok = false;
@@ -1706,6 +1733,7 @@ bool KioskDatabase::InsertMachineWithBindings(
             BindTextOrNull(stmt, 8, machine.primary_hdd_path);
             BindTextOrNull(stmt, 9, machine.primary_hdd_chs);
             BindTextOrNull(stmt, 10, machine.custom_conf_overrides);
+            sqlite3_bind_int(stmt, 11, machine.is_container ? 1 : 0);
             if (sqlite3_step(stmt) != SQLITE_DONE) {
                 ok = false;
             }
@@ -2266,6 +2294,21 @@ bool KioskDatabase::DeleteMedia(const std::string& id) {
     sqlite3_finalize(stmt);
     if (rc == SQLITE_DONE) { NotifyChanged(); return true; }
     return false;
+}
+
+int KioskDatabase::CountCaddiesUsingMedia(const std::string& media_id) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (!m_db || media_id.empty()) return -1;
+
+    const char* sql = "SELECT COUNT(DISTINCT COALESCE(machine_id, catalog_item_id)) FROM caddy_bindings WHERE media_id = ?;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return -1;
+    int count = -1;
+    if (sqlite3_bind_text(stmt, 1, media_id.c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_ROW) {
+        count = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return count;
 }
 
 

@@ -159,6 +159,7 @@ void ViewCarousel::RenderMediaPoolTab() {
         ImGui::PopStyleColor();
         RenderImportArchiveModal();
         RenderEditMediaModal();
+        RenderDeleteConfirmModal();
         if (m_picker_target == FilePickerTarget::MEDIA_POOL) {
             RenderFilePickerModal();
         }
@@ -332,11 +333,7 @@ void ViewCarousel::RenderMediaPoolTab() {
                 char del_id[48];
                 std::snprintf(del_id, sizeof(del_id), "Remove##mp_%u", static_cast<unsigned int>(i));
                 if (ImGui::SmallButton(del_id)) {
-                    if (KioskUI::Core().db.DeleteMedia(rec.id)) {
-                        m_media_pool_selected_ids.erase(rec.id);
-                        ui.InvalidateCatalogCache();
-                        ui.ShowToast("Removed media from Global Pool");
-                    }
+                    OpenDeleteModal(DeleteTarget::MEDIA, rec.id, DiskCaddyView::FormatMediaDisplayName(rec));
                 }
             }
             ImGui::EndTable();
@@ -345,6 +342,7 @@ void ViewCarousel::RenderMediaPoolTab() {
     ImGui::EndChild();
     RenderImportArchiveModal();
     RenderEditMediaModal();
+    RenderDeleteConfirmModal();
     RenderRenameGroupModal();
     if (m_picker_target == FilePickerTarget::MEDIA_POOL) {
         RenderFilePickerModal();
@@ -428,13 +426,10 @@ void ViewCarousel::RenderEditMediaModal() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Remove from Pool", ImVec2(145.0f, 30.0f))) {
-            if (KioskUI::Core().db.DeleteMedia(m_edit_media_rec.id)) {
-                ui.InvalidateCatalogCache();
-                ui.ShowToast("Removed '" + m_edit_media_rec.label_title + "' from Media Pool");
-            }
+        if (ImGui::Button("Remove from Pool...", ImVec2(155.0f, 30.0f))) {
             m_show_edit_media_modal = false;
             ImGui::CloseCurrentPopup();
+            OpenDeleteModal(DeleteTarget::MEDIA, m_edit_media_rec.id, DiskCaddyView::FormatMediaDisplayName(m_edit_media_rec));
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(95.0f, 30.0f))) {

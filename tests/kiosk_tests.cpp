@@ -336,6 +336,115 @@ TEST(KioskSchemaTest, V1FileGainsACatalogId) {
     EXPECT_TRUE(db.RecordPublicationIntent("catalog_item:b|catalog:" + catalog_id));
 }
 
+namespace {
+MachineRecord KioskTestMachine(const char* id, const char* name, const char* archetype = KioskArchetypes::DX_386) {
+    MachineRecord m;
+    m.id = id;
+    m.display_name = name;
+    m.archetype_id = archetype;
+    m.archetype_tier = 3;
+    m.boot_mode = BootMode::INTEGRATED_DOS;
+    return m;
+}
+CatalogItemRecord KioskTestItem(const char* id, const std::string& machine_id, const char* title,
+                                LaunchMechanism mech = LaunchMechanism::INTEGRATED_AUTOEXEC) {
+    CatalogItemRecord it;
+    it.id = id;
+    it.machine_id = machine_id;
+    it.item_type = "GAME";
+    it.title = title;
+    it.launch_mechanism = mech;
+    it.guest_executable = "GAME.EXE";
+    return it;
+}
+} // anonymous namespace
+
+// Kiosk UI remediation Part B (D1): v3 -> v4 marks as import containers only the machines the
+// importer made, so imports stop landing on a user's own Integrated DOS machine
+TEST(KioskSchemaTest, V3FileMarksOnlyImporterContainers) {
+    KioskTestDbFile f("v3_to_v4");
+    KioskDatabase& db = KioskDatabase::GetInstance();
+    ASSERT_TRUE(db.Open(f.path));
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-container", "386DX (Container)")));
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-empty", "486DX2 (Container)", KioskArchetypes::DX2_486)));
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-user", "My 386")));
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-mixed", "Odd (Container)")));
+    MachineRecord hdd = KioskTestMachine("m-hdd", "Disk (Container)");
+    hdd.primary_hdd_path = "/data/disk.img";
+    ASSERT_TRUE(db.InsertMachine(hdd));
+    ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem("i-1", "m-container", "Imported One")));
+    ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem("i-2", "m-user", "Imported On User Rig")));
+    ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem("i-3", "m-mixed", "Injected", LaunchMechanism::DOS_AUTOEXEC_INJECT)));
+    db.Close();
+    // Make it look like a file a v3 build wrote
+    ASSERT_TRUE(KioskTestRawExec(f.path, "ALTER TABLE machines DROP COLUMN is_container; PRAGMA user_version = 3;"));
+
+    ASSERT_TRUE(db.Open(f.path));
+    EXPECT_FALSE(db.IsFallbackInMemory());
+    EXPECT_EQ(KioskTestRawUserVersion(f.path), KioskDatabase::kSchemaVersion);
+    MachineRecord m;
+    ASSERT_TRUE(db.GetMachine("m-container", m));
+    EXPECT_TRUE(m.is_container);
+    ASSERT_TRUE(db.GetMachine("m-empty", m));
+    EXPECT_FALSE(m.is_container) << "an empty machine is no evidence the importer made it";
+    ASSERT_TRUE(db.GetMachine("m-user", m));
+    EXPECT_FALSE(m.is_container) << "a user machine with an imported game stays the user's";
+    ASSERT_TRUE(db.GetMachine("m-mixed", m));
+    EXPECT_FALSE(m.is_container) << "it hosts an item the importer never makes";
+    ASSERT_TRUE(db.GetMachine("m-hdd", m));
+    EXPECT_FALSE(m.is_container) << "the importer's containers have no hard disk";
+
+    // User machines first, then containers
+    const std::vector<MachineRecord> all = db.GetAllMachines();
+    ASSERT_EQ(all.size(), 5u);
+    for (size_t i = 0; i < 4; ++i) EXPECT_FALSE(all[i].is_container) << all[i].display_name;
+    EXPECT_TRUE(all[4].is_container) << all[4].display_name;
+}
+
+// Kiosk UI remediation Part B (D1): imports reuse only import containers, never a user's own
+// Integrated DOS machine with the same hardware
+TEST_F(KioskDatabaseFixture, ContainerLookupIgnoresAMatchingUserMachine) {
+    KioskDatabase& db = KioskDatabase::GetInstance();
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-user-386", "My 386")));
+    const std::string first = ArchiveImporter::GetOrCreateContainerMachine(db, KioskArchetypes::DX_386);
+    ASSERT_FALSE(first.empty());
+    EXPECT_NE(first, "m-user-386");
+    MachineRecord created;
+    ASSERT_TRUE(db.GetMachine(first, created));
+    EXPECT_TRUE(created.is_container);
+    EXPECT_EQ(ArchiveImporter::GetOrCreateContainerMachine(db, KioskArchetypes::DX_386), first);
+    // A different settings delta is a different container
+    EXPECT_NE(ArchiveImporter::GetOrCreateContainerMachine(db, KioskArchetypes::DX_386, "[cpu]\ncycles=max\n"), first);
+}
+
+// Kiosk UI remediation Part B (F4): changing an imported game's hardware keeps its own settings
+TEST_F(KioskDatabaseFixture, HardwareChangeKeepsTheGamesOverrides) {
+    KioskDatabase& db = KioskDatabase::GetInstance();
+    const std::string overrides = "[cpu]\ncycles=12000\n";
+    const std::string from = ArchiveImporter::GetOrCreateContainerMachine(db, KioskArchetypes::DX_386, overrides);
+    ASSERT_FALSE(from.empty());
+    CatalogItemRecord item = KioskTestItem("i-hw", from, "Tuned Game");
+    item.play_count = 7;
+    ASSERT_TRUE(db.InsertCatalogItem(item));
+
+    ASSERT_TRUE(ViewCarousel::MoveItemToArchetype(db, "i-hw", KioskArchetypes::DX2_486));
+    CatalogItemRecord moved;
+    ASSERT_TRUE(db.GetItem("i-hw", moved));
+    EXPECT_NE(moved.machine_id, from);
+    EXPECT_EQ(moved.play_count, 7);
+    MachineRecord target;
+    ASSERT_TRUE(db.GetMachine(moved.machine_id, target));
+    EXPECT_EQ(target.archetype_id, KioskArchetypes::DX2_486);
+    EXPECT_EQ(target.custom_conf_overrides, overrides);
+    EXPECT_TRUE(target.is_container);
+
+    // Moving back lands on the original container, overrides and all
+    ASSERT_TRUE(ViewCarousel::MoveItemToArchetype(db, "i-hw", KioskArchetypes::DX_386));
+    ASSERT_TRUE(db.GetItem("i-hw", moved));
+    EXPECT_EQ(moved.machine_id, from);
+    EXPECT_FALSE(ViewCarousel::MoveItemToArchetype(db, "no-such-item", KioskArchetypes::DX_386));
+}
+
 // ----------------------------------------------------------------------------
 // Catalog damage after a power cut: check at open, restore the last good backup (Phase 9 §9.3)
 // ----------------------------------------------------------------------------
@@ -5382,6 +5491,122 @@ TEST(KioskShellModalTest, EscAndControllerBCloseTheCarouselModals) {
     KioskInputRouter::GetInstance().ClearPendingActions();
     KioskManager::GetInstance().Shutdown();
     KioskDatabase::GetInstance().Close();
+}
+
+// Kiosk UI remediation Part B (F3, F7, F21): the delete dialog names what goes with the target,
+// and deleting the auto-boot target (or the machine it is on) resets auto-boot
+TEST(KioskShellModalTest, DeleteDialogsNameWhatElseIsRemoved) {
+    KioskDatabase& db = KioskDatabase::GetInstance();
+    ASSERT_TRUE(db.Open(":memory:"));
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+    ViewCarousel& carousel = ViewCarousel::GetInstance();
+
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-del", "Doomed Rig")));
+    const char* titles[4] = {"Alpha", "Bravo", "Charlie", "Delta"};
+    const char* ids[4] = {"i-del-a", "i-del-b", "i-del-c", "i-del-d"};
+    for (int i = 0; i < 4; ++i) ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem(ids[i], "m-del", titles[i])));
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-keep", "Kept Rig")));
+    ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem("i-keep", "m-keep", "Keeper")));
+
+    carousel.OpenDeleteModal(ViewCarousel::DeleteTarget::MACHINE, "m-del", "Doomed Rig");
+    EXPECT_TRUE(carousel.IsDeleteModalOpen());
+    std::string msg = carousel.GetDeleteModalMessage();
+    EXPECT_NE(msg.find("4 games and applications"), std::string::npos) << msg;
+    EXPECT_NE(msg.find("Alpha, Bravo, Charlie..."), std::string::npos) << msg;
+    EXPECT_NE(msg.find("Disk image files are not deleted"), std::string::npos) << msg;
+    EXPECT_EQ(carousel.GetDeleteModalConfirmLabel(), "Delete machine and 4 items");
+
+    // An item added after the dialog opened (a background import) makes it refuse and recount
+    ASSERT_TRUE(db.InsertMachine(KioskTestMachine("m-grow", "Growing Rig")));
+    ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem("i-grow-1", "m-grow", "First")));
+    carousel.OpenDeleteModal(ViewCarousel::DeleteTarget::MACHINE, "m-grow", "Growing Rig");
+    ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem("i-grow-2", "m-grow", "Second")));
+    EXPECT_FALSE(carousel.ConfirmDeleteModal());
+    EXPECT_TRUE(carousel.IsDeleteModalOpen());
+    EXPECT_EQ(carousel.GetDeleteModalConfirmLabel(), "Delete machine and 2 items");
+    MachineRecord still_there;
+    EXPECT_TRUE(db.GetMachine("m-grow", still_there));
+    ASSERT_TRUE(carousel.ConfirmDeleteModal());
+    EXPECT_FALSE(db.GetMachine("m-grow", still_there));
+
+    // An import container that an import fills after its dialog opened is not deleted
+    MachineRecord box = KioskTestMachine("m-box", "386DX (Container)");
+    box.is_container = true;
+    ASSERT_TRUE(db.InsertMachine(box));
+    carousel.OpenDeleteModal(ViewCarousel::DeleteTarget::MACHINE, "m-box", "386DX (Container)");
+    ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem("i-box", "m-box", "Late Import")));
+    EXPECT_FALSE(carousel.ConfirmDeleteModal());
+    EXPECT_FALSE(carousel.IsDeleteModalOpen());
+    EXPECT_TRUE(db.GetMachine("m-box", still_there));
+    CatalogItemRecord late;
+    EXPECT_TRUE(db.GetItem("i-box", late));
+    ASSERT_TRUE(db.DeleteCatalogItem("i-box"));
+    carousel.OpenDeleteModal(ViewCarousel::DeleteTarget::MACHINE, "m-box", "386DX (Container)");
+    ASSERT_TRUE(carousel.ConfirmDeleteModal()) << "an empty container can still go";
+    EXPECT_FALSE(db.GetMachine("m-box", still_there));
+
+    // A pool image in two caddies (one game's, one machine's) says both lose it
+    MediaPoolRecord disk;
+    disk.id = "media-del";
+    disk.file_path = "/media/del.img";
+    disk.media_type = "FLOPPY_35_1440K";
+    disk.label_title = "Install Disk";
+    ASSERT_TRUE(db.InsertMedia(disk));
+    CaddyBindingRecord on_item;
+    on_item.catalog_item_id = "i-keep";
+    on_item.media_id = disk.id;
+    ASSERT_TRUE(db.AddCaddyBinding(on_item));
+    CaddyBindingRecord on_mach;
+    on_mach.machine_id = "m-keep";
+    on_mach.media_id = disk.id;
+    ASSERT_TRUE(db.AddCaddyBinding(on_mach));
+    on_mach.target_drive = "B";
+    ASSERT_TRUE(db.AddCaddyBinding(on_mach)); // Same machine twice: still one caddy
+    EXPECT_EQ(db.CountCaddiesUsingMedia(disk.id), 2);
+    carousel.OpenDeleteModal(ViewCarousel::DeleteTarget::MEDIA, disk.id, "Install Disk");
+    msg = carousel.GetDeleteModalMessage();
+    EXPECT_NE(msg.find("attached to 2 games or machines"), std::string::npos) << msg;
+    EXPECT_EQ(carousel.GetDeleteModalConfirmLabel(), "Remove from Pool");
+    ASSERT_TRUE(carousel.ConfirmDeleteModal());
+    EXPECT_FALSE(carousel.IsDeleteModalOpen());
+    EXPECT_TRUE(db.GetCaddyBindingsForItem("i-keep").empty());
+
+    // The auto-boot target is an item on the machine being deleted
+    KioskConfigRecord cfg;
+    ASSERT_TRUE(db.GetConfig(cfg));
+    cfg.default_boot_action = "SPECIFIC_ITEM";
+    cfg.default_target_uuid = "i-del-b";
+    ASSERT_TRUE(ui.SaveConfig(cfg));
+    carousel.OpenDeleteModal(ViewCarousel::DeleteTarget::MACHINE, "m-del", "Doomed Rig");
+    ASSERT_TRUE(carousel.ConfirmDeleteModal());
+    CatalogItemRecord gone;
+    EXPECT_FALSE(db.GetItem("i-del-b", gone));
+    ASSERT_TRUE(db.GetConfig(cfg));
+    EXPECT_EQ(cfg.default_boot_action, "DEFAULT_DOSBOX");
+    EXPECT_TRUE(cfg.default_target_uuid.empty());
+
+    // Deleting something else leaves the target alone; deleting the target machine resets it
+    cfg.default_boot_action = "SPECIFIC_MACHINE";
+    cfg.default_target_uuid = "m-keep";
+    ASSERT_TRUE(ui.SaveConfig(cfg));
+    carousel.OpenDeleteModal(ViewCarousel::DeleteTarget::CATALOG_ITEM, "i-keep", "Keeper");
+    EXPECT_EQ(carousel.GetDeleteModalConfirmLabel(), "Confirm Remove");
+    ASSERT_TRUE(carousel.ConfirmDeleteModal());
+    ASSERT_TRUE(db.GetConfig(cfg));
+    EXPECT_EQ(cfg.default_boot_action, "SPECIFIC_MACHINE");
+    carousel.OpenDeleteModal(ViewCarousel::DeleteTarget::MACHINE, "m-keep", "Kept Rig");
+    EXPECT_EQ(carousel.GetDeleteModalConfirmLabel(), "Delete Machine");
+    ASSERT_TRUE(carousel.ConfirmDeleteModal());
+    ASSERT_TRUE(db.GetConfig(cfg));
+    EXPECT_EQ(cfg.default_boot_action, "DEFAULT_DOSBOX");
+
+    carousel.ResetTransientModals();
+    mgr.Shutdown();
+    db.Close();
 }
 
 TEST(KioskCarouselTest, ValidatesDriveMediaCompatibilityAndComputesMaxSlotOrder) {
