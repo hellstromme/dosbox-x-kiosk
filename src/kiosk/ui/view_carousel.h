@@ -36,9 +36,14 @@ public:
     void SetSearchFilter(const std::string& filter);
     std::string GetSearchFilter() const { return m_search_filter; }
 
-    int GetSelectedGameIndex() const { return m_selected_game_idx; }
-    int GetSelectedAppIndex() const { return m_selected_app_idx; }
-    int GetSelectedMachineIndex() const { return m_selected_machine_idx; }
+    // The selection is kept by id, so it follows its item when Favorite, a launch or a scan
+    // re-sorts the list. These give its current position (for tests); Machines slot 0 is the
+    // Quick Start shell.
+    int GetSelectedGameIndex() const;
+    int GetSelectedAppIndex() const;
+    int GetSelectedMachineIndex() const;
+    // Resolves the three selections against the cached lists; KioskUI calls it after each reload
+    void SyncSelections();
 
     // Pure data helpers (also used by unit tests)
     enum class FilePickerTarget {
@@ -96,7 +101,16 @@ private:
     ViewCarousel() = default;
     ~ViewCarousel();
 
-    void RenderCatalogCarousel(const std::string& item_type, int& selected_idx, float& scroll_offset);
+    void RenderCatalogCarousel(const std::string& item_type, int& selected_idx, std::string& selected_id,
+                               float& scroll_offset);
+    // Selection by id. Resolve finds sel_id in ids and sets sel_idx to it; if it is gone
+    // (deleted, moved to the other tab, filtered out) it keeps the old position, clamped, and
+    // takes that item's id. Returns sel_idx, or -1 for an empty list (sel_id is kept).
+    static int ResolveSelection(const std::vector<std::string>& ids, std::string& sel_id, int& sel_idx);
+    static void SetSelection(const std::vector<std::string>& ids, int idx, std::string& sel_id, int& sel_idx);
+    static std::vector<std::string> ItemIds(const std::vector<CatalogItemRecord>& items);
+    static std::vector<std::string> MachineSlotIds(const std::vector<MachineRecord>& machines); // "default" first
+    int SelectedCatalogIndex(const std::string& item_type, const std::string& sel_id, int sel_idx) const;
     void DrawProceduralBoxArtCard(
         ImDrawList* draw_list,
         float x, float y, float w, float h,
@@ -128,6 +142,9 @@ private:
     int m_selected_game_idx = 0;
     int m_selected_app_idx = 0;
     int m_selected_machine_idx = 0;
+    std::string m_selected_game_id;
+    std::string m_selected_app_id;
+    std::string m_selected_machine_id;
     float m_game_scroll_offset = 0.0f;
     float m_app_scroll_offset = 0.0f;
     float m_machine_scroll_offset = 0.0f;

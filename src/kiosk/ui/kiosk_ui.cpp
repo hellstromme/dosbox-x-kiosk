@@ -361,6 +361,9 @@ void KioskUI::EnsureCatalogCacheLoaded() {
     }
 
     m_loaded_generation = target_gen;
+    // Re-find each carousel selection in the new lists now, so a selection whose item is gone
+    // falls to the neighbour at its latest position (not one from before an earlier re-sort)
+    ViewCarousel::GetInstance().SyncSelections();
 }
 
 void KioskUI::SetActiveTab(KioskHubTab tab) {
@@ -571,7 +574,8 @@ void KioskUI::ProcessPendingInputActions() {
     KioskInputAction action = KioskInputAction::NONE;
     while (router.PollAction(action)) {
         // Reload cache before each queued action so consecutive mutations (e.g., double favorite)
-        // observe the latest persisted state instead of stale cached records.
+        // observe the latest persisted state instead of stale cached records. The carousel keeps
+        // its selection by id, so the second F acts on the same item after the first re-sorts.
         EnsureCatalogCacheLoaded();
 
         // While a popup is open, only ACTION_BACK is routed, without switching hub tabs or
