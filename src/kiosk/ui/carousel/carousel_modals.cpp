@@ -527,6 +527,7 @@ bool ViewCarousel::ConfirmDeleteModal() {
     // One transaction: the recount, the delete and the auto-boot reset land together
     bool target_reset = false;
     bool changed_meanwhile = false;
+    bool container_in_use = false;
     bool ok = false;
     {
         KioskDatabase::Transaction tx(db);
@@ -538,11 +539,17 @@ bool ViewCarousel::ConfirmDeleteModal() {
                 changed_meanwhile = !db.GetItemsForMachine(m_delete_modal_target_id, items) ||
                                     (m_delete_modal_dependents >= 0 &&
                                      static_cast<int>(items.size()) != m_delete_modal_dependents);
+                // An import container goes only once it is empty: an import may have filled it
+                // since the dialog opened
+                MachineRecord mach;
+                container_in_use = !items.empty() && db.GetMachine(m_delete_modal_target_id, mach) &&
+                                   mach.is_container;
+                if (container_in_use) changed_meanwhile = false;
             } else if (m_delete_modal_kind == DeleteTarget::MEDIA) {
                 const int n = db.CountCaddiesUsingMedia(m_delete_modal_target_id);
                 changed_meanwhile = n < 0 || (m_delete_modal_dependents >= 0 && n != m_delete_modal_dependents);
             }
-            if (!changed_meanwhile) {
+            if (!changed_meanwhile && !container_in_use) {
                 switch (m_delete_modal_kind) {
                     case DeleteTarget::CATALOG_ITEM: ok = db.DeleteCatalogItem(m_delete_modal_target_id); break;
                     case DeleteTarget::MACHINE: ok = db.DeleteMachine(m_delete_modal_target_id); break;
@@ -570,6 +577,11 @@ bool ViewCarousel::ConfirmDeleteModal() {
         }
     }
 
+    if (container_in_use) {
+        ui.InvalidateCatalogCache();
+        ui.ShowToast("'" + name + "' now holds imported items; remove them first.");
+        return false;
+    }
     if (changed_meanwhile) {
         const DeleteTarget kind = m_delete_modal_kind;
         const std::string id = m_delete_modal_target_id;

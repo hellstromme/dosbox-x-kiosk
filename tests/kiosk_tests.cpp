@@ -386,7 +386,7 @@ TEST(KioskSchemaTest, V3FileMarksOnlyImporterContainers) {
     ASSERT_TRUE(db.GetMachine("m-container", m));
     EXPECT_TRUE(m.is_container);
     ASSERT_TRUE(db.GetMachine("m-empty", m));
-    EXPECT_TRUE(m.is_container);
+    EXPECT_FALSE(m.is_container) << "an empty machine is no evidence the importer made it";
     ASSERT_TRUE(db.GetMachine("m-user", m));
     EXPECT_FALSE(m.is_container) << "a user machine with an imported game stays the user's";
     ASSERT_TRUE(db.GetMachine("m-mixed", m));
@@ -397,8 +397,8 @@ TEST(KioskSchemaTest, V3FileMarksOnlyImporterContainers) {
     // User machines first, then containers
     const std::vector<MachineRecord> all = db.GetAllMachines();
     ASSERT_EQ(all.size(), 5u);
-    for (size_t i = 0; i < 3; ++i) EXPECT_FALSE(all[i].is_container) << all[i].display_name;
-    for (size_t i = 3; i < 5; ++i) EXPECT_TRUE(all[i].is_container) << all[i].display_name;
+    for (size_t i = 0; i < 4; ++i) EXPECT_FALSE(all[i].is_container) << all[i].display_name;
+    EXPECT_TRUE(all[4].is_container) << all[4].display_name;
 }
 
 // Kiosk UI remediation Part B (D1): imports reuse only import containers, never a user's own
@@ -5532,6 +5532,22 @@ TEST(KioskShellModalTest, DeleteDialogsNameWhatElseIsRemoved) {
     EXPECT_TRUE(db.GetMachine("m-grow", still_there));
     ASSERT_TRUE(carousel.ConfirmDeleteModal());
     EXPECT_FALSE(db.GetMachine("m-grow", still_there));
+
+    // An import container that an import fills after its dialog opened is not deleted
+    MachineRecord box = KioskTestMachine("m-box", "386DX (Container)");
+    box.is_container = true;
+    ASSERT_TRUE(db.InsertMachine(box));
+    carousel.OpenDeleteModal(ViewCarousel::DeleteTarget::MACHINE, "m-box", "386DX (Container)");
+    ASSERT_TRUE(db.InsertCatalogItem(KioskTestItem("i-box", "m-box", "Late Import")));
+    EXPECT_FALSE(carousel.ConfirmDeleteModal());
+    EXPECT_FALSE(carousel.IsDeleteModalOpen());
+    EXPECT_TRUE(db.GetMachine("m-box", still_there));
+    CatalogItemRecord late;
+    EXPECT_TRUE(db.GetItem("i-box", late));
+    ASSERT_TRUE(db.DeleteCatalogItem("i-box"));
+    carousel.OpenDeleteModal(ViewCarousel::DeleteTarget::MACHINE, "m-box", "386DX (Container)");
+    ASSERT_TRUE(carousel.ConfirmDeleteModal()) << "an empty container can still go";
+    EXPECT_FALSE(db.GetMachine("m-box", still_there));
 
     // A pool image in two caddies (one game's, one machine's) says both lose it
     MediaPoolRecord disk;

@@ -140,7 +140,7 @@ Tests: extend the router tests with held D-pad and hat sequences and timestamps.
 - Schema: add `machines.is_container INTEGER NOT NULL DEFAULT 0`, bump `kSchemaVersion`, and migrate with the rule in D1 inside the existing migration transaction.
 - `MachineRecord.is_container`; `GetOrCreateContainerMachine` matches `is_container = 1` only and creates containers with it set.
 - Machines tab: list containers in a collapsed "Import containers" section after user machines; no Delete button while `CountCatalogItemsForMachine(id) > 0`.
-- *As built:* the Machines tab is a single carousel, so containers sort after user machines (`GetAllMachines`) with an "Import container: N imported items" note instead of a collapsed section. The migration also requires no hard disk image, which the importer never sets. The pool-image count is `CountCaddiesUsingMedia` (distinct games and machines, not bindings).
+- *As built:* the Machines tab is a single carousel, so containers sort after user machines (`GetAllMachines`) with an "Import container: N imported items" note instead of a collapsed section. The migration also requires no hard disk image, which the importer never sets, and at least one imported item: an empty machine with the importer's name is left a user machine (PR #42 review). The delete refuses an import container that an import filled after its dialog opened. The pool-image count is `CountCaddiesUsingMedia` (distinct games and machines, not bindings).
 
 **B2. Honest delete dialog (F3).**
 - When the delete modal opens (not per frame), load the number and first few titles of catalog items on the machine (`KioskDatabase::GetCatalogItemsForMachine` or a count query).

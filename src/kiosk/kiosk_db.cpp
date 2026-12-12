@@ -1408,9 +1408,10 @@ KioskDbFallback KioskDatabase::MigrateSchemaInternal() {
         }
         if (ok && version < 4) {
             // Mark as containers only the machines the importer made: its " (Container)" name,
-            // Integrated DOS with no hard disk, and no item other than an imported
-            // (INTEGRATED_AUTOEXEC) one on it. A user's machine that already hosts imported games
-            // stays a user machine; the delete dialog lists what removing it would take with it.
+            // Integrated DOS with no hard disk, at least one imported (INTEGRATED_AUTOEXEC) item and
+            // no other kind. An empty machine with that name is ambiguous and stays a user machine
+            // (the next import makes a fresh container); so does a user's machine that already
+            // hosts imported games. The delete dialog lists what removing either takes with it.
             ok = EnsureColumnInternal("machines", "is_container",
                                       "ALTER TABLE machines ADD COLUMN is_container BOOLEAN NOT NULL DEFAULT 0;") &&
                  ExecuteSqlInternal(
@@ -1418,6 +1419,7 @@ KioskDbFallback KioskDatabase::MigrateSchemaInternal() {
                      " WHERE boot_mode = 'INTEGRATED_DOS'"
                      " AND substr(display_name, -12) = ' (Container)'"
                      " AND (primary_hdd_path IS NULL OR primary_hdd_path = '')"
+                     " AND EXISTS (SELECT 1 FROM catalog_items c WHERE c.machine_id = machines.id)"
                      " AND NOT EXISTS (SELECT 1 FROM catalog_items c WHERE c.machine_id = machines.id"
                      "                 AND c.launch_mechanism <> 'INTEGRATED_AUTOEXEC');");
         }
