@@ -462,10 +462,7 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
         }
         wrap_if_needed(90.0f);
         if (ImGui::Button("Remove", ImVec2(90.0f, 34.0f))) {
-            m_show_delete_modal = true;
-            m_delete_modal_is_item = true;
-            m_delete_modal_target_id = focused.id;
-            m_delete_modal_target_name = focused.title;
+            OpenDeleteModal(DeleteTarget::CATALOG_ITEM, focused.id, focused.title);
         }
     }
     ImGui::EndChild();
@@ -594,6 +591,18 @@ void ViewCarousel::RenderMachinesTab() {
             ImGui::TextUnformatted(mach.display_name.c_str());
             ImGui::SetWindowFontScale(1.0f);
             ImGui::PopStyleColor();
+            // Import containers hold imported games; deleting one in use would take them all
+            int container_items = 0;
+            if (mach.is_container) {
+                const std::vector<CatalogItemRecord>& all_items = ui.GetCachedItems();
+                for (size_t i = 0; i < all_items.size(); ++i) {
+                    if (all_items[i].machine_id == mach.id) ++container_items;
+                }
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Text, pal.text_muted);
+                ImGui::Text("Import container: %d imported item%s", container_items, container_items == 1 ? "" : "s");
+                ImGui::PopStyleColor();
+            }
 
             if (prof) {
                 ImGui::Text("Hardware: %s   |   RAM: %d MB   |   OS: %s",
@@ -651,12 +660,11 @@ void ViewCarousel::RenderMachinesTab() {
                     ui.ShowToast("Could not save the default boot machine.");
                 }
             }
-            wrap_mach(90.0f);
-            if (ImGui::Button("Delete", ImVec2(90.0f, 34.0f))) {
-                m_show_delete_modal = true;
-                m_delete_modal_is_item = false;
-                m_delete_modal_target_id = mach.id;
-                m_delete_modal_target_name = mach.display_name;
+            if (container_items == 0) {
+                wrap_mach(90.0f);
+                if (ImGui::Button("Delete", ImVec2(90.0f, 34.0f))) {
+                    OpenDeleteModal(DeleteTarget::MACHINE, mach.id, mach.display_name);
+                }
             }
         }
     }

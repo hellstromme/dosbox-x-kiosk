@@ -131,14 +131,11 @@ void ViewCarousel::RenderContextActionsModal() {
                 ImGui::Text("Hardware Configuration:");
                 ImGui::SetNextItemWidth(-1.0f);
                 if (ImGui::Combo("##CtxChangeArchetype", &cur_arch_idx, kArchLabels, 5)) {
-                    std::string new_mach_id = ArchiveImporter::GetOrCreateContainerMachine(KioskUI::Core().db, kArchIds[cur_arch_idx]);
-                    if (!new_mach_id.empty()) {
-                        CatalogItemRecord updated = *cur_item;
-                        updated.machine_id = new_mach_id;
-                        if (KioskUI::Core().db.UpdateCatalogItem(updated)) {
-                            ui.InvalidateCatalogCache();
-                            ui.ShowToast(std::string("Updated hardware to ") + kArchLabels[cur_arch_idx]);
-                        }
+                    if (MoveItemToArchetype(KioskUI::Core().db, m_context_modal_target_id, kArchIds[cur_arch_idx])) {
+                        ui.InvalidateCatalogCache();
+                        ui.ShowToast(std::string("Updated hardware to ") + kArchLabels[cur_arch_idx]);
+                    } else {
+                        ui.ShowToast("Could not change the hardware.");
                     }
                 }
             }
@@ -179,13 +176,24 @@ void ViewCarousel::RenderContextActionsModal() {
             ImGui::CloseCurrentPopup();
         }
 
-        if (ImGui::Button(m_context_modal_is_item ? "Remove from Catalog..." : "Delete Machine...", ImVec2(-1.0f, 32.0f))) {
+        // An import container is deleted only once no imported item is left on it
+        bool container_in_use = false;
+        if (!m_context_modal_is_item) {
+            const std::vector<MachineRecord>& machs = ui.GetCachedMachines();
+            const std::vector<CatalogItemRecord>& items = ui.GetCachedItems();
+            for (size_t m = 0; m < machs.size(); ++m) {
+                if (machs[m].id != m_context_modal_target_id || !machs[m].is_container) continue;
+                for (size_t i = 0; i < items.size() && !container_in_use; ++i) {
+                    container_in_use = items[i].machine_id == m_context_modal_target_id;
+                }
+            }
+        }
+        if (!container_in_use &&
+            ImGui::Button(m_context_modal_is_item ? "Remove from Catalog..." : "Delete Machine...", ImVec2(-1.0f, 32.0f))) {
             m_show_context_modal = false;
             ImGui::CloseCurrentPopup();
-            m_show_delete_modal = true;
-            m_delete_modal_is_item = m_context_modal_is_item;
-            m_delete_modal_target_id = m_context_modal_target_id;
-            m_delete_modal_target_name = m_context_modal_target_name;
+            OpenDeleteModal(m_context_modal_is_item ? DeleteTarget::CATALOG_ITEM : DeleteTarget::MACHINE,
+                            m_context_modal_target_id, m_context_modal_target_name);
         }
 
         ImGui::Spacing();
@@ -396,10 +404,10 @@ void ViewCarousel::RenderDeleteConfirmModal() {
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     if (vp) {
-        const float mw = (std::min)(420.0f, (std::max)(280.0f, vp->WorkSize.x - 24.0f));
-        const float mh = (std::min)(165.0f, (std::max)(140.0f, vp->WorkSize.y - 24.0f));
+        const float mw = (std::min)(460.0f, (std::max)(280.0f, vp->WorkSize.x - 24.0f));
         ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(mw, mh), ImGuiCond_Always);
+        // Height 0: fit the message, which grows with the list of what else is removed
+        ImGui::SetNextWindowSize(ImVec2(mw, 0.0f), ImGuiCond_Always);
     }
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
@@ -409,22 +417,16 @@ void ViewCarousel::RenderDeleteConfirmModal() {
             ImGui::EndPopup();
             return;
         }
-        ImGui::TextWrapped("Remove '%s' from the Kiosk catalog? Disk image files on host storage will not be deleted.",
-                           m_delete_modal_target_name.c_str());
+        ImGui::TextWrapped("%s", GetDeleteModalMessage().c_str());
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (ImGui::Button("Confirm Remove", ImVec2(140.0f, 32.0f))) {
-            bool ok = m_delete_modal_is_item
-                          ? KioskUI::Core().db.DeleteCatalogItem(m_delete_modal_target_id)
-                          : KioskUI::Core().db.DeleteMachine(m_delete_modal_target_id);
-            if (ok) {
-                KioskUI::GetInstance().InvalidateCatalogCache();
-                KioskUI::GetInstance().ShowToast("Removed '" + m_delete_modal_target_name + "'");
-            }
-            m_show_delete_modal = false;
-            ImGui::CloseCurrentPopup();
+        const std::string confirm = GetDeleteModalConfirmLabel();
+        const float confirm_w = (std::max)(140.0f, ImGui::CalcTextSize(confirm.c_str()).x + 24.0f);
+        if (ImGui::Button(confirm.c_str(), ImVec2(confirm_w, 32.0f))) {
+            ConfirmDeleteModal(); // Stays open, recounted, if what it removes changed meanwhile
+            if (!m_show_delete_modal) ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(100.0f, 32.0f))) {
@@ -433,6 +435,157 @@ void ViewCarousel::RenderDeleteConfirmModal() {
         }
         ImGui::EndPopup();
     }
+}
+
+bool ViewCarousel::MoveItemToArchetype(KioskDatabase& db, const std::string& item_id, const std::string& archetype_id) {
+    // One transaction: the item is read fresh (a cached copy could undo a newer play count),
+    // and a container made for it is not left behind if the move fails
+    KioskDatabase::Transaction tx(db);
+    if (!tx.IsActive()) return false;
+    CatalogItemRecord item;
+    MachineRecord current;
+    if (!db.GetItem(item_id, item) || !db.GetMachine(item.machine_id, current)) return false;
+    // The game's own settings (its .conf delta) live on its container: carry them over
+    const std::string target = ArchiveImporter::GetOrCreateContainerMachine(db, archetype_id, current.custom_conf_overrides);
+    if (target.empty()) return false;
+    if (target == item.machine_id) return tx.Commit();
+    item.machine_id = target;
+    return db.UpdateCatalogItem(item) && tx.Commit();
+}
+
+void ViewCarousel::OpenDeleteModal(DeleteTarget kind, const std::string& id, const std::string& name) {
+    m_show_delete_modal = true;
+    m_delete_modal_kind = kind;
+    m_delete_modal_target_id = id;
+    m_delete_modal_target_name = name;
+    m_delete_modal_dependents = 0;
+    m_delete_modal_dependent_titles.clear();
+
+    KioskDatabase& db = KioskUI::Core().db;
+    if (kind == DeleteTarget::MACHINE) {
+        std::vector<CatalogItemRecord> items;
+        if (db.GetItemsForMachine(id, items)) {
+            m_delete_modal_dependents = static_cast<int>(items.size());
+            for (size_t i = 0; i < items.size() && i < 3; ++i) m_delete_modal_dependent_titles.push_back(items[i].title);
+        } else {
+            m_delete_modal_dependents = -1;
+        }
+    } else if (kind == DeleteTarget::MEDIA) {
+        m_delete_modal_dependents = db.CountCaddiesUsingMedia(id);
+    }
+}
+
+std::string ViewCarousel::GetDeleteModalMessage() const {
+    const std::string& name = m_delete_modal_target_name;
+    const int n = m_delete_modal_dependents;
+    if (m_delete_modal_kind == DeleteTarget::CATALOG_ITEM) {
+        return "Remove '" + name + "' from the Kiosk catalog? Disk image files on host storage will not be deleted.";
+    }
+    if (m_delete_modal_kind == DeleteTarget::MEDIA) {
+        std::string msg = "Remove '" + name + "' from the Media Pool? The image file is not deleted.";
+        if (n == 1) {
+            msg += " It is attached to 1 game or machine, which will lose this disk.";
+        } else if (n > 1) {
+            msg += " It is attached to " + std::to_string(n) + " games or machines; they will lose this disk.";
+        } else if (n < 0) {
+            msg += " Any game or machine it is attached to will lose this disk.";
+        }
+        return msg;
+    }
+    std::string msg = "Delete '" + name + "'?";
+    if (n > 0) {
+        msg += n == 1 ? " This also removes 1 game or application installed on it: "
+                      : " This also removes " + std::to_string(n) + " games and applications installed on it: ";
+        for (size_t i = 0; i < m_delete_modal_dependent_titles.size(); ++i) {
+            if (i > 0) msg += ", ";
+            msg += m_delete_modal_dependent_titles[i];
+        }
+        msg += static_cast<size_t>(n) > m_delete_modal_dependent_titles.size() ? "..." : ".";
+    } else if (n < 0) {
+        msg += " Any games and applications installed on it are removed too.";
+    }
+    return msg + " Disk image files are not deleted.";
+}
+
+std::string ViewCarousel::GetDeleteModalConfirmLabel() const {
+    switch (m_delete_modal_kind) {
+        case DeleteTarget::CATALOG_ITEM: return "Confirm Remove";
+        case DeleteTarget::MEDIA: return "Remove from Pool";
+        case DeleteTarget::MACHINE: break;
+    }
+    if (m_delete_modal_dependents == 1) return "Delete machine and 1 item";
+    if (m_delete_modal_dependents > 1) return "Delete machine and " + std::to_string(m_delete_modal_dependents) + " items";
+    return "Delete Machine";
+}
+
+bool ViewCarousel::ConfirmDeleteModal() {
+    KioskUI& ui = KioskUI::GetInstance();
+    KioskDatabase& db = KioskUI::Core().db;
+    const std::string name = m_delete_modal_target_name;
+    m_show_delete_modal = false;
+
+    // One transaction: the recount, the delete and the auto-boot reset land together
+    bool target_reset = false;
+    bool changed_meanwhile = false;
+    bool ok = false;
+    {
+        KioskDatabase::Transaction tx(db);
+        if (tx.IsActive()) {
+            // A background import or scan may have added to what goes with it since the dialog
+            // opened: then it said too little, so refuse and show the dialog again, recounted
+            if (m_delete_modal_kind == DeleteTarget::MACHINE) {
+                std::vector<CatalogItemRecord> items;
+                changed_meanwhile = !db.GetItemsForMachine(m_delete_modal_target_id, items) ||
+                                    (m_delete_modal_dependents >= 0 &&
+                                     static_cast<int>(items.size()) != m_delete_modal_dependents);
+            } else if (m_delete_modal_kind == DeleteTarget::MEDIA) {
+                const int n = db.CountCaddiesUsingMedia(m_delete_modal_target_id);
+                changed_meanwhile = n < 0 || (m_delete_modal_dependents >= 0 && n != m_delete_modal_dependents);
+            }
+            if (!changed_meanwhile) {
+                switch (m_delete_modal_kind) {
+                    case DeleteTarget::CATALOG_ITEM: ok = db.DeleteCatalogItem(m_delete_modal_target_id); break;
+                    case DeleteTarget::MACHINE: ok = db.DeleteMachine(m_delete_modal_target_id); break;
+                    case DeleteTarget::MEDIA: ok = db.DeleteMedia(m_delete_modal_target_id); break;
+                }
+            }
+            // The auto-boot target may have gone with it (the item itself, or an item on a
+            // deleted machine): fall back to the default shell rather than leave one that
+            // cannot boot
+            KioskConfigRecord cfg;
+            if (ok && m_delete_modal_kind != DeleteTarget::MEDIA && db.GetConfig(cfg) && !cfg.default_target_uuid.empty()) {
+                CatalogItemRecord item;
+                MachineRecord mach;
+                const bool gone =
+                    (cfg.default_boot_action == "SPECIFIC_ITEM" && !db.GetItem(cfg.default_target_uuid, item)) ||
+                    (cfg.default_boot_action == "SPECIFIC_MACHINE" && !db.GetMachine(cfg.default_target_uuid, mach));
+                if (gone) {
+                    cfg.default_boot_action = "DEFAULT_DOSBOX";
+                    cfg.default_target_uuid.clear();
+                    ok = db.UpdateConfig(cfg);
+                    target_reset = ok;
+                }
+            }
+            ok = ok && tx.Commit();
+        }
+    }
+
+    if (changed_meanwhile) {
+        const DeleteTarget kind = m_delete_modal_kind;
+        const std::string id = m_delete_modal_target_id;
+        OpenDeleteModal(kind, id, name);
+        ui.ShowToast("'" + name + "' changed meanwhile; check what will be removed.");
+        return false;
+    }
+    if (!ok) {
+        ui.ShowToast("Could not remove '" + name + "'.");
+        return false;
+    }
+    if (m_delete_modal_kind == DeleteTarget::MEDIA) m_media_pool_selected_ids.erase(m_delete_modal_target_id);
+    if (target_reset) KioskUI::Manager().ReloadConfig();
+    ui.InvalidateCatalogCache();
+    ui.ShowToast("Removed '" + name + "'" + (target_reset ? ". Auto-boot now starts the default DOSBox-X shell." : ""));
+    return true;
 }
 
 void ViewCarousel::RenderImportArchiveModal() {

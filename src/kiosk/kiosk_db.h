@@ -45,7 +45,7 @@ public:
 
     // The schema version this build writes (PRAGMA user_version). Files from before versioning
     // read 0 and are migrated on open; a file newer than this is never written to.
-    static constexpr int kSchemaVersion = 3;
+    static constexpr int kSchemaVersion = 4;
     // How long a statement waits for another connection's lock before failing. It applies to
     // every statement, not only Open: a write blocked by another program (a previous kiosk
     // process, the sqlite3 CLI) waits up to this long, holding this object's mutex, rather than
@@ -130,11 +130,13 @@ public:
     bool UpdateConfig(const KioskConfigRecord& config);
 
     // 2. Virtual Machines
+    // User machines first, then import containers, each by name
     std::vector<MachineRecord> GetAllMachines();
     bool GetMachine(const std::string& id, MachineRecord& out_machine);
     bool InsertMachine(const MachineRecord& machine);
     bool InsertMachineWithBindings(const MachineRecord& machine, const std::vector<CaddyBindingRecord>& bindings);
     bool UpdateMachine(const MachineRecord& machine);
+    // Also removes every catalog item on it and their caddy bindings (ON DELETE CASCADE)
     bool DeleteMachine(const std::string& id);
 
     // 3. Carousel Catalog Items (Games & Applications)
@@ -167,7 +169,10 @@ public:
     bool GetMediaByPath(const std::string& file_path, MediaPoolRecord& out_media);
     bool InsertMedia(const MediaPoolRecord& media);
     bool UpdateMedia(const MediaPoolRecord& media);
+    // Also removes the caddy bindings that use it (see CountCaddiesUsingMedia)
     bool DeleteMedia(const std::string& id);
+    // How many machines and catalog items have it in their session caddy; -1 on error
+    int CountCaddiesUsingMedia(const std::string& media_id);
     bool RenameMediaGroup(const std::string& old_group, const std::string& new_group);
     bool AssignMediaGroupBatch(const std::vector<std::string>& media_ids, const std::string& new_group);
     std::vector<MediaPoolRecord> GetRemovableUsbMedia();
@@ -220,6 +225,7 @@ private:
     KioskDbFallback MigrateSchemaInternal();
     bool ReadUserVersionInternal(int& out_version);
     bool EnsureMediaGroupColumnInternal();
+    bool EnsureColumnInternal(const char* table, const char* column, const char* add_sql);
     bool SeedDefaultData();
     bool ExecuteSqlInternal(const char* sql);
     // Transactions that nest: the outermost is BEGIN IMMEDIATE, an inner one a SAVEPOINT.
