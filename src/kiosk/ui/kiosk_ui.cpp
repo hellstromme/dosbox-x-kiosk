@@ -29,6 +29,19 @@
 extern bool Kiosk_IsPreBootFullscreen(void);
 extern void Kiosk_TogglePreBootFullscreen(void);
 
+namespace {
+
+// Whether the innermost open popup is a modal (a kiosk dialog) rather than a combo list or menu.
+// A popup opened this frame has no window yet; it counts as not modal, so back is left to ImGui.
+bool IsTopPopupModal() {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (g.OpenPopupStack.Size == 0) return false;
+    const ImGuiWindow* window = g.OpenPopupStack.back().Window;
+    return window != nullptr && (window->Flags & ImGuiWindowFlags_Modal) != 0;
+}
+
+} // anonymous namespace
+
 KioskUI& KioskUI::GetInstance() {
     static KioskUI instance;
     return instance;
@@ -233,9 +246,9 @@ bool KioskUI::ProcessEvent(const SDL_Event* event) {
 
     if (GetManager().GetState() == KioskState::STATE_SHELL_INTERACTIVE) {
         const bool want_text = m_context_initialized ? ImGui::GetIO().WantTextInput : false;
-        const bool popup_or_active =
-            m_context_initialized &&
-            (ImGui::IsAnyItemActive() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+        const bool item_active = m_context_initialized && ImGui::IsAnyItemActive();
+        const bool popup_open = m_context_initialized && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+        const bool popup_or_active = item_active || popup_open;
         const bool is_carousel_tab =
             (m_active_tab == KioskHubTab::GAMES ||
              m_active_tab == KioskHubTab::APPLICATIONS ||
@@ -249,8 +262,11 @@ bool KioskUI::ProcessEvent(const SDL_Event* event) {
         const bool suppress_confirm =
             !router_owns_nav && m_context_initialized &&
             (ImGui::IsAnyItemFocused() || ImGui::GetIO().NavVisible);
+        // Back (Esc / B) closes the file picker, else the open kiosk modal. It is ImGui's while a widget is active
+        // (Esc cancels a text edit) or a combo list or menu is the innermost popup (ImGui closes it).
+        const bool suppress_back = item_active || (popup_open && !IsTopPopupModal());
         if (KioskInputRouter::GetInstance().ProcessSDLEvent(
-                *event, want_text, 0, popup_or_active, suppress_confirm)) {
+                *event, want_text, 0, popup_or_active, suppress_confirm, suppress_back)) {
             handled = true;
         }
     }
@@ -558,11 +574,20 @@ void KioskUI::ProcessPendingInputActions() {
         // observe the latest persisted state instead of stale cached records.
         EnsureCatalogCacheLoaded();
 
-        // While a modal popup is open, only route ACTION_BACK to dismiss the modal without
-        // switching hub tabs or dispatching actions to the underlying carousel.
+        // While a popup is open, only ACTION_BACK is routed, without switching hub tabs or
+        // dispatching actions to the underlying carousel. A kiosk modal on top: the carousel
+        // closes the file picker if it is open, else its open modal. A combo list or menu on top
+        // (only an unmapped joystick's button 1 gets here; ImGui handles Esc / B for it): close it.
         if (popup_open) {
             if (action == KioskInputAction::ACTION_BACK) {
-                ViewCarousel::GetInstance().HandleAction(m_active_tab, action);
+                if (IsTopPopupModal()) {
+                    ViewCarousel::GetInstance().HandleAction(m_active_tab, action);
+                } else {
+                    ImGuiContext& g = *ImGui::GetCurrentContext();
+                    if (g.OpenPopupStack.Size > 0) {
+                        ImGui::ClosePopupToLevel(g.OpenPopupStack.Size - 1, true);
+                    }
+                }
             }
             continue;
         }

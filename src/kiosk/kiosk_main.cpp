@@ -512,6 +512,22 @@ bool KioskManager::HandlePreBootInputEvent(const SDL_Event& event) {
 
     KioskState cur = m_state.load();
     if (cur == KioskState::STATE_COUNTDOWN_IDLE) {
+        // Enter or controller A boots the default action now; any other intentional input
+        // opens the hub. (The countdown screen draws these as a legend: ImGui gets no input here.)
+        const bool boot_now =
+            (event.type == SDL_KEYDOWN && event.key.repeat == 0 &&
+             (event.key.keysym.mod & KMOD_ALT) == 0 &&
+             (event.key.keysym.sym == SDLK_RETURN || event.key.keysym.sym == SDLK_KP_ENTER)) ||
+            (event.type == SDL_CONTROLLERBUTTONDOWN && event.cbutton.button == SDL_CONTROLLER_BUTTON_A) ||
+            // An unmapped joystick's button 0 is its A (KioskInputRouter maps it to confirm)
+            (event.type == SDL_JOYBUTTONDOWN && event.jbutton.button == 0 &&
+             SDL_GameControllerFromInstanceID(event.jbutton.which) == nullptr);
+        if (boot_now) {
+            if (!TriggerDefaultBootAction()) {
+                CancelWatchdog();
+            }
+            return true;
+        }
         if (IsIntentionalUserInput(event)) {
             CancelWatchdog();
             return true;

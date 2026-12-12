@@ -43,7 +43,9 @@ public:
     // Renders the dimmed background and full Runtime Media Caddy modal window
     void Render();
 
-    // Handles overlay-specific keyboard/gamepad shortcuts (V/F2/Y view toggle, etc.)
+    // Handles the overlay shortcuts ImGui does not use: V / F2 / gamepad Y (view toggle) and
+    // gamepad B (resume). Arrows, D-pad, Enter and A belong to ImGui navigation alone, so one
+    // press never both swaps a disk and presses another button.
     bool HandleInputEvent(const SDL_Event& event);
 
     // Height of the caddy shelf/list while the Global Media drawer is open, given the content
@@ -87,6 +89,8 @@ public:
     const std::vector<RuntimeDriveSlotStatus>& GetDriveStatuses() const { return m_drive_statuses; }
     const std::vector<RuntimeCaddyEntry>& GetSessionCaddy() const { return m_session_caddy; }
     const std::string& GetLastStatusMessage() const { return m_status_message; }
+    // The caddy entry that has (or last had) navigation focus
+    int GetSelectedCaddyIndex() const { return m_selected_caddy_index; }
 
 private:
     RuntimeOverlay() = default;
@@ -105,7 +109,8 @@ private:
     uint64_t m_usb_change_revision = 0;
     uint64_t m_drive_status_usb_revision = 0; // USB bridge revision m_drive_statuses reflects
     bool m_show_global_pool_drawer = false;
-    int m_selected_caddy_index = 0;
+    int m_selected_caddy_index = 0;   // Follows ImGui nav focus on the caddy cards / rows
+    bool m_focus_selected_card = false; // Give the selected card nav focus when it is next drawn
     CaddyScrollKey m_caddy_scroll_key;   // What the shelf last scrolled to
     float m_cd_volume_percent = 100.0f;
     std::string m_active_machine_name;

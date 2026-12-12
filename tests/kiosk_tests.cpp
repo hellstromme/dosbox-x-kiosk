@@ -2417,6 +2417,51 @@ TEST_F(KioskLifecycleTest, WatchdogCancellationOnIntentionalInput) {
     EXPECT_EQ(KioskState::STATE_SHELL_INTERACTIVE, mgr.GetState());
 }
 
+// Kiosk UI remediation Part A (F6): the countdown screen's buttons got no input, so Enter and
+// controller A boot the default action now; other input still opens the hub.
+TEST_F(KioskLifecycleTest, AltEnterDuringCountdownOpensTheHubInsteadOfBooting) {
+    auto& mgr = KioskManager::GetInstance();
+    ASSERT_EQ(KioskState::STATE_COUNTDOWN_IDLE, mgr.GetState());
+
+    SDL_Event alt_enter = {};
+    alt_enter.type = SDL_KEYDOWN;
+    alt_enter.key.keysym.sym = SDLK_RETURN;
+    alt_enter.key.keysym.mod = KMOD_LALT; // The fullscreen toggle: not "boot now"
+    EXPECT_TRUE(mgr.HandlePreBootInputEvent(alt_enter));
+    EXPECT_EQ(KioskState::STATE_SHELL_INTERACTIVE, mgr.GetState());
+}
+
+TEST_F(KioskLifecycleTest, EnterKeyBootsTheDefaultActionFromTheCountdown) {
+    auto& mgr = KioskManager::GetInstance();
+    ASSERT_EQ(KioskState::STATE_COUNTDOWN_IDLE, mgr.GetState());
+    SDL_Event enter = {};
+    enter.type = SDL_KEYDOWN;
+    enter.key.keysym.sym = SDLK_RETURN;
+    EXPECT_TRUE(mgr.HandlePreBootInputEvent(enter));
+    EXPECT_EQ(KioskState::STATE_SYNTHESIZE_LAUNCH, mgr.GetState());
+}
+
+TEST_F(KioskLifecycleTest, ControllerABootsTheDefaultActionFromTheCountdown) {
+    auto& mgr = KioskManager::GetInstance();
+    ASSERT_EQ(KioskState::STATE_COUNTDOWN_IDLE, mgr.GetState());
+    SDL_Event pad_a = {};
+    pad_a.type = SDL_CONTROLLERBUTTONDOWN;
+    pad_a.cbutton.button = SDL_CONTROLLER_BUTTON_A;
+    EXPECT_TRUE(mgr.HandlePreBootInputEvent(pad_a));
+    EXPECT_EQ(KioskState::STATE_SYNTHESIZE_LAUNCH, mgr.GetState());
+}
+
+TEST_F(KioskLifecycleTest, UnmappedJoystickButtonZeroBootsTheDefaultActionFromTheCountdown) {
+    auto& mgr = KioskManager::GetInstance();
+    ASSERT_EQ(KioskState::STATE_COUNTDOWN_IDLE, mgr.GetState());
+    SDL_Event joy0 = {};
+    joy0.type = SDL_JOYBUTTONDOWN;
+    joy0.jbutton.which = 99; // Not an open game controller
+    joy0.jbutton.button = 0;
+    EXPECT_TRUE(mgr.HandlePreBootInputEvent(joy0));
+    EXPECT_EQ(KioskState::STATE_SYNTHESIZE_LAUNCH, mgr.GetState());
+}
+
 TEST_F(KioskLifecycleTest, ResolveDefaultBootActions) {
     auto& db = KioskDatabase::GetInstance();
     auto& mgr = KioskManager::GetInstance();
@@ -4150,6 +4195,52 @@ TEST_F(KioskDatabaseFixture, OverlayCachesSessionCaddyAndTogglesViewMode) {
     EXPECT_TRUE(ovl.HandleInputEvent(pad_y));
     EXPECT_EQ(CaddyViewMode::SKEUOMORPHIC, ovl.GetViewMode());
 
+    // Kiosk UI remediation Part A (F2): arrows, D-pad, Enter and A belong to ImGui navigation
+    // alone. The overlay no longer handles them, so one press cannot both swap a disk and press
+    // the button ImGui has focused.
+    const SDL_Keycode nav_keys[3] = {SDLK_RIGHT, SDLK_LEFT, SDLK_RETURN};
+    for (int k = 0; k < 3; ++k) {
+        SDL_Event key = {};
+        key.type = SDL_KEYDOWN;
+        key.key.keysym.sym = nav_keys[k];
+        EXPECT_FALSE(ovl.HandleInputEvent(key));
+    }
+    const uint8_t nav_buttons[3] = {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_A};
+    for (int b = 0; b < 3; ++b) {
+        SDL_Event pad = {};
+        pad.type = SDL_CONTROLLERBUTTONDOWN;
+        pad.cbutton.button = nav_buttons[b];
+        EXPECT_FALSE(ovl.HandleInputEvent(pad));
+    }
+    EXPECT_EQ(0, ovl.GetSelectedCaddyIndex());
+    EXPECT_TRUE(KioskMediaBridge::GetActiveDiskPath(0).empty() ||
+                KioskMediaBridge::GetActiveDiskPath(0) != KioskHost::GetEmulatorPath(disk2_path));
+
+    // Driven through ImGui navigation: focus starts on the first card, Right moves it to the
+    // second (the selection follows), Enter inserts that disk
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+    ImGui::GetIO().DisplaySize = ImVec2(1280.0f, 720.0f); // Both cards in one row
+    auto overlay_frames = [&ui](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            ui.NewFrame();
+            ui.RenderRuntimeOverlayPlaceholder();
+            ui.RenderFrame();
+        }
+    };
+    auto tap_key = [&](ImGuiKey key) {
+        ImGui::GetIO().AddKeyEvent(key, true);
+        overlay_frames(1);
+        ImGui::GetIO().AddKeyEvent(key, false);
+        overlay_frames(2);
+    };
+    overlay_frames(3);
+    EXPECT_EQ(0, ovl.GetSelectedCaddyIndex());
+    tap_key(ImGuiKey_RightArrow);
+    EXPECT_EQ(1, ovl.GetSelectedCaddyIndex());
+    tap_key(ImGuiKey_Enter);
+    EXPECT_EQ(KioskHost::GetEmulatorPath(disk2_path), KioskMediaBridge::GetActiveDiskPath(0));
+
     // Perform hot-swap of Caddy Slot 1 (Disk 2, write-protected)
     ASSERT_TRUE(ovl.PerformHotSwapCaddySlot(1));
     EXPECT_EQ(KioskHost::GetEmulatorPath(disk2_path), KioskMediaBridge::GetActiveDiskPath(0));
@@ -5052,6 +5143,245 @@ TEST(KioskWizardTest, ValidatesChsOverrideCreatesParentDirsAndHandlesFormattedPe
     KioskManager::GetInstance().Shutdown();
     KioskDatabase::GetInstance().Close();
     KioskTestRemove(fmt_hdd.c_str());
+}
+
+// Kiosk UI remediation Part A (F1): Esc, controller B and unmapped joystick button 1 pass
+// suppress_actions (a modal is open) so they can close it; suppress_back leaves them to ImGui.
+TEST(KioskInputRouterTest, BackPassesSuppressionUnlessLeftToImGui) {
+    KioskInputRouter& router = KioskInputRouter::GetInstance();
+    router.ShutdownControllers(); // Clears held state left by other tests
+    KioskInputAction act = KioskInputAction::NONE;
+
+    SDL_Event esc = {};
+    esc.type = SDL_KEYDOWN;
+    esc.key.keysym.sym = SDLK_ESCAPE;
+    EXPECT_TRUE(router.ProcessSDLEvent(esc, false, 100, true /* suppress_actions */, false));
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::ACTION_BACK);
+    EXPECT_FALSE(router.ProcessSDLEvent(esc, false, 110, true, false, true /* suppress_back */));
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+
+    SDL_Event pad_b = {};
+    pad_b.type = SDL_CONTROLLERBUTTONDOWN;
+    pad_b.cbutton.button = SDL_CONTROLLER_BUTTON_B;
+    EXPECT_TRUE(router.ProcessSDLEvent(pad_b, false, 120, true, false));
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::ACTION_BACK);
+    EXPECT_FALSE(router.ProcessSDLEvent(pad_b, false, 130, true, false, true));
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+
+    SDL_Event joy1 = {};
+    joy1.type = SDL_JOYBUTTONDOWN;
+    joy1.jbutton.which = 99;
+    joy1.jbutton.button = 1;
+    // An unmapped joystick's button 1 ignores suppress_back: ImGui cannot read it, so KioskUI
+    // closes a combo list for it
+    EXPECT_TRUE(router.ProcessSDLEvent(joy1, false, 140, true, false, true));
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::ACTION_BACK);
+
+    // Other keys stay suppressed while a modal is open
+    SDL_Event bksp = {};
+    bksp.type = SDL_KEYDOWN;
+    bksp.key.keysym.sym = SDLK_BACKSPACE;
+    EXPECT_FALSE(router.ProcessSDLEvent(bksp, false, 150, true, false));
+    SDL_Event pad_x = {};
+    pad_x.type = SDL_CONTROLLERBUTTONDOWN;
+    pad_x.cbutton.button = SDL_CONTROLLER_BUTTON_X;
+    EXPECT_FALSE(router.ProcessSDLEvent(pad_x, false, 160, true, false));
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+}
+
+// Kiosk UI remediation Part A (F18): a held D-pad or hat repeats like the stick; a direction
+// held through a modal waits the initial delay before repeating; unmapped joystick axes move.
+TEST(KioskInputRouterTest, HeldDpadHatAndUnmappedAxesRepeat) {
+    KioskInputRouter& router = KioskInputRouter::GetInstance();
+    router.ShutdownControllers();
+    KioskInputAction act = KioskInputAction::NONE;
+
+    SDL_Event dpad = {};
+    dpad.type = SDL_CONTROLLERBUTTONDOWN;
+    dpad.cbutton.which = 41;
+    dpad.cbutton.button = SDL_CONTROLLER_BUTTON_DPAD_RIGHT;
+    EXPECT_TRUE(router.ProcessSDLEvent(dpad, false, 1000));
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::NAV_RIGHT);
+    router.UpdateRepeat(1300);
+    EXPECT_EQ(router.GetPendingActionCount(), 0u); // Before the initial delay
+    router.UpdateRepeat(1350);
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::NAV_RIGHT);
+    router.UpdateRepeat(1470);
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::NAV_RIGHT);
+    dpad.type = SDL_CONTROLLERBUTTONUP;
+    router.ProcessSDLEvent(dpad, false, 1500);
+    router.UpdateRepeat(2000);
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+
+    SDL_Event hat = {};
+    hat.type = SDL_JOYHATMOTION;
+    hat.jhat.which = 42;
+    hat.jhat.hat = 0;
+    hat.jhat.value = SDL_HAT_DOWN;
+    EXPECT_TRUE(router.ProcessSDLEvent(hat, false, 3000));
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::NAV_DOWN);
+    router.UpdateRepeat(3350);
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::NAV_DOWN);
+    hat.jhat.value = SDL_HAT_CENTERED;
+    router.ProcessSDLEvent(hat, false, 3400);
+    router.UpdateRepeat(4000);
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+
+    // Pressed while a modal is open: no action, and no repeat burst the moment it closes
+    dpad.type = SDL_CONTROLLERBUTTONDOWN;
+    dpad.cbutton.button = SDL_CONTROLLER_BUTTON_DPAD_LEFT;
+    EXPECT_FALSE(router.ProcessSDLEvent(dpad, false, 4000, true /* suppress_actions */));
+    router.UpdateRepeat(4100, true);
+    router.UpdateRepeat(6000, false);
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+    router.UpdateRepeat(6350, false);
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::NAV_LEFT);
+    dpad.type = SDL_CONTROLLERBUTTONUP;
+    router.ProcessSDLEvent(dpad, false, 6400);
+
+    SDL_Event axis = {};
+    axis.type = SDL_JOYAXISMOTION;
+    axis.jaxis.which = 43;
+    axis.jaxis.axis = 0;
+    axis.jaxis.value = -24000;
+    router.ProcessSDLEvent(axis, false, 7000);
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::NAV_LEFT);
+    axis.jaxis.value = 0;
+    router.ProcessSDLEvent(axis, false, 7100);
+    router.UpdateRepeat(8000);
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+
+    // Pressed while suppressed with no suppressed UpdateRepeat in between (a one-frame active
+    // item): the press is swallowed and the repeat still waits the initial delay from resuming
+    dpad.type = SDL_CONTROLLERBUTTONDOWN;
+    dpad.cbutton.button = SDL_CONTROLLER_BUTTON_DPAD_UP;
+    router.ProcessSDLEvent(dpad, false, 9000, true /* suppress_actions */);
+    router.UpdateRepeat(9400, false);
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+    router.UpdateRepeat(9750, false);
+    ASSERT_TRUE(router.PollAction(act));
+    EXPECT_EQ(act, KioskInputAction::NAV_UP);
+
+    // Unplugging the controller drops its held D-pad...
+    SDL_Event removed = {};
+    removed.type = SDL_CONTROLLERDEVICEREMOVED;
+    removed.cdevice.which = 41;
+    router.ProcessSDLEvent(removed, false, 9800);
+    router.UpdateRepeat(11000);
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+
+    // ...unplugging a joystick drops its held hat and stick
+    hat.jhat.value = SDL_HAT_LEFT;
+    router.ProcessSDLEvent(hat, false, 12000);
+    axis.jaxis.which = 42;
+    axis.jaxis.value = 24000;
+    router.ProcessSDLEvent(axis, false, 12000);
+    router.ClearPendingActions();
+    removed.type = SDL_JOYDEVICEREMOVED;
+    removed.jdevice.which = 42;
+    router.ProcessSDLEvent(removed, false, 12100);
+    router.UpdateRepeat(13000);
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+
+    // Leaving the hub (the pre-boot loop ends: OnPreBootLoopEnd) drops every held direction, so
+    // a release that arrives in another state cannot leave one repeating
+    dpad.cbutton.which = 46;
+    dpad.cbutton.button = SDL_CONTROLLER_BUTTON_DPAD_RIGHT;
+    router.ProcessSDLEvent(dpad, false, 14000);
+    router.ShutdownControllers();
+    router.UpdateRepeat(15000);
+    EXPECT_EQ(router.GetPendingActionCount(), 0u);
+}
+
+namespace {
+void RenderShellFrames(KioskUI& ui, int frames) {
+    for (int i = 0; i < frames; ++i) {
+        ui.NewFrame();
+        ui.RenderInteractiveShell();
+        ui.RenderFrame();
+    }
+}
+} // anonymous namespace
+
+// Kiosk UI remediation Part A (F1): Esc and controller B close the carousel modals ("Cancel
+// [Esc/B]"); before, the router dropped both while a popup was open and ImGui never closes modals.
+TEST(KioskShellModalTest, EscAndControllerBCloseTheCarouselModals) {
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+    ASSERT_EQ(KioskState::STATE_SHELL_INTERACTIVE, mgr.GetState());
+
+    MachineRecord mach;
+    mach.id = "mach-modal-1";
+    mach.display_name = "Modal Test Rig";
+    mach.archetype_id = KioskArchetypes::DX_386;
+    mach.archetype_tier = 3;
+    mach.boot_mode = BootMode::INTEGRATED_DOS;
+    ASSERT_TRUE(KioskDatabase::GetInstance().InsertMachine(mach));
+    CatalogItemRecord item;
+    item.id = "item-modal-1";
+    item.machine_id = mach.id;
+    item.item_type = "GAME";
+    item.title = "Modal Quest";
+    item.launch_mechanism = LaunchMechanism::INTEGRATED_AUTOEXEC;
+    item.guest_executable = "MQ.EXE";
+    ASSERT_TRUE(KioskDatabase::GetInstance().InsertCatalogItem(item));
+
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+    ui.InvalidateCatalogCache();
+    ViewCarousel& carousel = ViewCarousel::GetInstance();
+    carousel.SetSearchFilter("");
+    ui.SetActiveTab(KioskHubTab::GAMES);
+    RenderShellFrames(ui, 1);
+    KioskInputRouter::GetInstance().ClearPendingActions();
+
+    SDL_Event esc = {};
+    esc.type = SDL_KEYDOWN;
+    esc.key.keysym.sym = SDLK_ESCAPE;
+    SDL_Event pad_b = {};
+    pad_b.type = SDL_CONTROLLERBUTTONDOWN;
+    pad_b.cbutton.button = SDL_CONTROLLER_BUTTON_B;
+    const SDL_Event* backs[2] = {&esc, &pad_b};
+
+    for (int b = 0; b < 2; ++b) {
+        ASSERT_TRUE(carousel.HandleAction(KioskHubTab::GAMES, KioskInputAction::ACTION_CONTEXT_MENU));
+        RenderShellFrames(ui, 2);
+        ASSERT_TRUE(carousel.IsContextModalOpen());
+        ASSERT_TRUE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+
+        ui.ProcessEvent(backs[b]);
+        RenderShellFrames(ui, 2);
+        EXPECT_FALSE(carousel.IsContextModalOpen()) << "back input " << b;
+        EXPECT_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) << "back input " << b;
+        EXPECT_EQ(KioskHubTab::GAMES, ui.GetActiveTab());
+    }
+
+    // The Media Pool file picker closes the same way
+    ui.SetActiveTab(KioskHubTab::MEDIA_POOL);
+    carousel.OpenFilePickerForTest("", ViewCarousel::FilePickerTarget::MEDIA_POOL);
+    RenderShellFrames(ui, 2);
+    ASSERT_TRUE(carousel.IsFilePickerOpen());
+    ui.ProcessEvent(&esc);
+    RenderShellFrames(ui, 2);
+    EXPECT_FALSE(carousel.IsFilePickerOpen());
+    EXPECT_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+
+    ui.SetActiveTab(KioskHubTab::GAMES);
+    KioskInputRouter::GetInstance().ClearPendingActions();
+    KioskManager::GetInstance().Shutdown();
+    KioskDatabase::GetInstance().Close();
 }
 
 TEST(KioskCarouselTest, ValidatesDriveMediaCompatibilityAndComputesMaxSlotOrder) {

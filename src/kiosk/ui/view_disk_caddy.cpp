@@ -453,7 +453,9 @@ bool DiskCaddyView::RenderMediaCard(const DiskCardRenderParams& params) {
     std::string btn_id = "##MediaCard_" + params.target_drive + "_" +
                          std::to_string(params.slot_order) + "_" +
                          (params.media.id.empty() ? params.media.file_path : params.media.id);
-    const bool clicked = ImGui::InvisibleButton(btn_id.c_str(), ImVec2(w, h));
+    // EnableNav: ImGui leaves InvisibleButton out of keyboard/gamepad navigation by default, and
+    // the overlay shelf and Media Pool cards are navigated with it
+    const bool clicked = ImGui::InvisibleButton(btn_id.c_str(), ImVec2(w, h), ImGuiButtonFlags_EnableNav);
     const bool hovered = ImGui::IsItemHovered();
     const bool focused = ImGui::IsItemFocused() || params.is_selected_focused;
 
