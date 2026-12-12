@@ -55,11 +55,11 @@ The resulting bootable image is written to `$HOME/br-out/images/dosbox-x-kiosk-a
 ### Boot-Testing the Image in QEMU
 
 ```bash
-# Needs qemu-system-x86_64, OVMF, mtools, e2fsprogs (debugfs) and python3
+# Needs qemu-system-x86_64, OVMF, mtools, e2fsprogs (debugfs), squashfs-tools (unsquashfs) and python3
 /path/to/dosbox-x-kiosk/contrib/kiosk/buildroot/qemu-boot-test.sh $HOME/br-out/images $HOME/qemu-boot-test 300
 ```
 
-The script boots a copy of the image under UEFI (KVM when `/dev/kvm` is writable, else TCG), takes a screenshot, powers off, and reads the data partition. It passes when the kernel reaches init without a panic, the data partition was checked and mounted, dosbox-x never traps and its wrapper starts exactly once as the `kiosk` user, the catalog and session log are on the data partition, and the log shows a desktop OpenGL context. With `GROW=2G` in the environment it boots a copy enlarged by 2 GB and also checks that the data partition grew to fill it. Outputs: `serial.log`, `screen.png`, `session.log`.
+The script boots a copy of the image under UEFI (KVM when `/dev/kvm` is writable, else TCG), takes a screenshot, powers off, and reads the data partition. It passes when the kernel reaches init without a panic, the data partition was checked and mounted, dosbox-x never traps and its wrapper starts exactly once as the `kiosk` user, the catalog and session log are on the data partition, the log shows a desktop OpenGL context, and the root filesystem ships an executable `/usr/bin/innoextract`. With `GROW=2G` in the environment it boots a copy enlarged by 2 GB and also checks that the data partition grew to fill it. Outputs: `serial.log`, `screen.png`, `session.log`.
 
 On the appliance:
 - **Privileges:** DOSBox-X runs as the unprivileged `kiosk` user (uid 1000; groups `video`, `audio`, `input`). Init starts `kiosk-session-wrapper.sh` as root to prepare directories, and it then switches user. The one root task left, unmounting a USB stick on Safe Eject, goes through `kiosk-eject-helper.sh`, which unmounts only what the automount helper mounted under `/run/media/kiosk`.

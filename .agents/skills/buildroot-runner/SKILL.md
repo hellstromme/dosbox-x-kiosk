@@ -60,7 +60,7 @@ Run full builds in the background: a build from an empty output directory takes 
 
 ```sh
 sudo apt install build-essential git rsync bc cpio unzip file wget python3 libncurses-dev perl patch \
-    qemu-system-x86 ovmf mtools e2fsprogs
+    qemu-system-x86 ovmf mtools e2fsprogs squashfs-tools
 git clone --branch 2025.02.20 --depth 1 https://gitlab.com/buildroot.org/buildroot.git ~/buildroot
 ```
 
