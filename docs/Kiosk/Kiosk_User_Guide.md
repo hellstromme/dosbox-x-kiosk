@@ -209,7 +209,7 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
 2. A toast reports how many new titles and icons were found (or, when nothing is new, how many were already in the catalog). New titles appear under **Games** or **Applications**, Windows programs with their icons.
 3. Scan again: nothing is added twice.
 4. While the scan runs, launching that machine is refused, and a running guest's image is not scanned.
-5. **Games or Applications:** a program without a signature match is filed by its name (`WP.EXE`, `NC.EXE`, `QBASIC.EXE` → Applications), then by its nearest known folder (`C:\UTILS`, `C:\WP51` → Applications; `C:\GAMES`, `C:\SIERRA` → Games), then as a game for DOS and an application for Windows. A Windows shortcut under the Start Menu's **Games** folder is a game.
+5. **Games or Applications:** a program without a signature match is filed by its name (`WP.EXE`, `NC.EXE`, `QBASIC.EXE` → Applications), then by its nearest known folder (`C:\UTILS`, `C:\WP51` → Applications; `C:\GAMES`, `C:\SIERRA` → Games), then as a game for DOS and an application for Windows. A Windows shortcut under the Start Menu's **Games** folder is a game, unless a signature match or its program's name (`NC.EXE` and the like) files it as an application first.
 6. **Move:** if a title lands in the wrong carousel, press **Move to Applications** (or **Move to Games**) in its detail panel or its `M` menu. A rescan keeps the change.
 
 ### Phase 7: GOG and Steam import

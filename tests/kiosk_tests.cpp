@@ -6123,9 +6123,7 @@ TEST(KioskCrawlerTest, ScanKeepsAManuallyChangedItemType) {
     ASSERT_EQ("APPLICATION", nc->item_type);
 
     // What the Move to Games button does
-    CatalogItemRecord moved = *nc;
-    moved.item_type = "GAME";
-    ASSERT_TRUE(KioskDatabase::GetInstance().UpdateCatalogItem(moved));
+    ASSERT_TRUE(KioskDatabase::GetInstance().SetCatalogItemType(nc->id, "GAME"));
 
     ImageCrawler::CrawlSummary sum2;
     ASSERT_TRUE(ImageCrawler::ScanAndCatalogMachine(KioskDatabase::GetInstance(), "mach-classify-keep", "", sum2));
@@ -6135,6 +6133,44 @@ TEST(KioskCrawlerTest, ScanKeepsAManuallyChangedItemType) {
     nc = FindItemByExe(items, "NC.EXE");
     ASSERT_NE(nullptr, nc);
     EXPECT_EQ("GAME", nc->item_type);
+
+    KioskTestRemove(hdd_path.c_str());
+    KioskDatabase::GetInstance().Close();
+}
+
+TEST(KioskCrawlerTest, MovingATitleKeepsAnIconSavedSinceItWasRead) {
+    KioskDatabase::GetInstance().Open(":memory:");
+    const std::string hdd_path = KioskHost::GetSessionDispatchImagePath() + ".scan_classify_move.img";
+    ASSERT_TRUE(MakeClassifyRig(hdd_path, "mach-classify-move", {
+        {"\\UTILS\\NC", "NC.EXE", ClassifyRigMzBytes()},
+    }));
+    ImageCrawler::CrawlSummary sum;
+    ASSERT_TRUE(ImageCrawler::ScanAndCatalogMachine(KioskDatabase::GetInstance(), "mach-classify-move", "", sum));
+    std::vector<CatalogItemRecord> items = KioskDatabase::GetInstance().GetItemsForMachine("mach-classify-move");
+    const CatalogItemRecord* nc = FindItemByExe(items, "NC.EXE");
+    ASSERT_NE(nullptr, nc);
+    const CatalogItemRecord stale = *nc;   // the carousel's cached copy
+
+    // A scan backfills the icon and the title is played after the carousel read the row
+    CatalogItemRecord fresh = stale;
+    fresh.icon_cache_path = "icons/nc.png";
+    fresh.play_count = 3;
+    ASSERT_TRUE(KioskDatabase::GetInstance().UpdateCatalogItem(fresh));
+
+    ASSERT_TRUE(KioskDatabase::GetInstance().SetCatalogItemType(stale.id, "GAME"));
+    CatalogItemRecord after;
+    ASSERT_TRUE(KioskDatabase::GetInstance().GetItem(stale.id, after));
+    EXPECT_EQ("GAME", after.item_type);
+    EXPECT_EQ("icons/nc.png", after.icon_cache_path);
+    EXPECT_EQ(3, after.play_count);
+    EXPECT_EQ(stale.title, after.title);
+
+    // Nothing to move: an unknown or empty id, or an empty type
+    EXPECT_FALSE(KioskDatabase::GetInstance().SetCatalogItemType("no-such-item", "GAME"));
+    EXPECT_FALSE(KioskDatabase::GetInstance().SetCatalogItemType("", "GAME"));
+    EXPECT_FALSE(KioskDatabase::GetInstance().SetCatalogItemType(stale.id, ""));
+    ASSERT_TRUE(KioskDatabase::GetInstance().GetItem(stale.id, after));
+    EXPECT_EQ("GAME", after.item_type);
 
     KioskTestRemove(hdd_path.c_str());
     KioskDatabase::GetInstance().Close();

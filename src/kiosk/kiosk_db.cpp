@@ -2037,6 +2037,23 @@ bool KioskDatabase::UpdateCatalogItem(const CatalogItemRecord& item) {
     return false;
 }
 
+bool KioskDatabase::SetCatalogItemType(const std::string& id, const std::string& item_type) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (!m_db || TxLostInternal() || id.empty() || item_type.empty()) return false;
+
+    const char* sql = "UPDATE catalog_items SET item_type = ? WHERE id = ?;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
+
+    sqlite3_bind_text(stmt, 1, item_type.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE || sqlite3_changes(m_db) == 0) return false;
+    NotifyChanged();
+    return true;
+}
+
 bool KioskDatabase::DeleteCatalogItem(const std::string& id) {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (!m_db || TxLostInternal() || id.empty()) return false;

@@ -88,15 +88,13 @@ void ViewCarousel::RenderContextActionsModal() {
             if (cur_item) {
                 const bool is_game = (cur_item->item_type == "GAME");
                 if (ImGui::Button(is_game ? "Move to Applications" : "Move to Games", ImVec2(-1.0f, 32.0f))) {
-                    CatalogItemRecord rec;
-                    if (KioskUI::Core().db.GetItem(m_context_modal_target_id, rec)) {
-                        rec.item_type = is_game ? "APPLICATION" : "GAME";
-                        if (KioskUI::Core().db.UpdateCatalogItem(rec)) {
-                            ui.InvalidateCatalogCache();
-                            ui.ShowToast("Moved '" + rec.title + "' to " + (is_game ? "Applications" : "Games"));
-                        } else {
-                            ui.ShowToast("Could not move '" + rec.title + "'.");
-                        }
+                    // Only the type is written, so a scan's newer icon or play count survives
+                    const std::string title = cur_item->title;
+                    if (KioskUI::Core().db.SetCatalogItemType(m_context_modal_target_id, is_game ? "APPLICATION" : "GAME")) {
+                        ui.InvalidateCatalogCache();
+                        ui.ShowToast("Moved '" + title + "' to " + (is_game ? "Applications" : "Games"));
+                    } else {
+                        ui.ShowToast("Could not move '" + title + "'.");
                     }
                     m_show_context_modal = false;
                     ImGui::CloseCurrentPopup();
