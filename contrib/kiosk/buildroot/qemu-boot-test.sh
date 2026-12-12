@@ -2,7 +2,8 @@
 # Boots the appliance image in QEMU (UEFI) and checks that the kiosk came up.
 #
 # Usage: [GROW=<size>] qemu-boot-test.sh <buildroot-images-dir> [out-dir] [seconds]
-#   Needs qemu-system-x86_64, OVMF (override with OVMF=...), mtools, e2fsprogs (debugfs), python3.
+#   Needs qemu-system-x86_64, OVMF (override with OVMF=...), mtools, e2fsprogs (debugfs), python3,
+#   squashfs-tools (unsquashfs).
 #   GROW (e.g. 2G) enlarges the disk copy first, like writing the image to a bigger disk.
 #
 # The test boots a copy of the image. The copy's grub.cfg also logs to the serial port.
@@ -16,7 +17,8 @@
 #     partition, and the log shows a desktop OpenGL context (not "OpenGL ES");
 #   - MIDI opened through FluidSynth with a soundfont (the VM has no sound card: QEMU's HDA
 #     codecs don't probe under TCG, so audio output itself is not exercised);
-#   - with GROW: the data partition and its filesystem grew into the added space.
+#   - with GROW: the data partition and its filesystem grew into the added space;
+#   - the root filesystem ships an executable /usr/bin/innoextract (GOG import).
 # Outputs in <out-dir>: serial.log, screen.png, session.log.
 # qemu-powercut-test.sh cuts the power repeatedly on one disk; both use qemu-lib.sh.
 set -eu
@@ -101,5 +103,11 @@ if [ -n "$GROW" ]; then check "data partition grew into the added $GROW" data_gr
 # "OpenGL ES 3.2 ...", and a failed context logs "(null)"
 check "desktop OpenGL context" grep -aq "OpenGL Version : [0-9]" "$OUT/session.log"
 grep -a 'OpenGL Version' "$OUT/session.log" || true
+# Import GOG / Steam finds innoextract on PATH; Buildroot has no package for it, so the kiosk
+# ships its own (package/innoextract). The squashfs is the root filesystem inside the disk image.
+check "innoextract shipped in the root filesystem" \
+    sh -c 'command -v unsquashfs >/dev/null || { echo "  unsquashfs missing (squashfs-tools)"; exit 1; }
+           unsquashfs -lls "$1" usr/bin/innoextract 2>/dev/null |
+           grep -q "^-..x.* squashfs-root/usr/bin/innoextract$"' _ "$IMAGES/rootfs.squashfs"
 echo "Outputs: $OUT"
 exit "$FAIL"

@@ -215,7 +215,7 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
 ### Phase 7: GOG and Steam import
 "Mode A" and "Mode B" here are the two **import targets**. They are not the Phase 3 launch kinds.
 
-1. On **Games** (or **Media Pool**) press **Import GOG / Steam**. The source can be a GOG offline installer (`setup_*.exe`, needs `innoextract`), a Steam DOS/Win9x `.zip`, or an unpacked game folder. **Browse...** opens the kiosk's own file picker, so the hub stays fullscreen.
+1. On **Games** (or **Media Pool**) press **Import GOG / Steam**. The source can be a GOG offline installer (`setup_*.exe`: the appliance image includes `innoextract`; a desktop build needs it on `PATH`), a Steam DOS/Win9x `.zip`, or an unpacked game folder. **Browse...** opens the kiosk's own file picker, so the hub stays fullscreen.
 2. **Mode A: Appliance Container** creates an Integrated DOS machine for the game. **Start Import** runs in the background; when it finishes, the game is under **Games** with its cover icon, and its CDs and floppies are in the media pool and bound to its caddy.
 3. **Mode B: Inject into Machine HDD** copies the game into an existing real-HDD machine's image (create one with **+ New Machine** first). Launch the game: it runs from `C:` inside that guest.
 4. **Failure leaves nothing behind:** import a damaged archive. No half-imported game, pool file or catalog row remains, and a Mode B target image is unchanged. Exiting the kiosk during a GOG installer import stops `innoextract`, with the same result.

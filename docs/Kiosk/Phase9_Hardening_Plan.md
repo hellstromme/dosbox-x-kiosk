@@ -3,7 +3,7 @@
 **Project:** DOSBox-X Kiosk Edition
 **Document Status:** Living plan with progress tracking (update the status table as work lands)
 **Created:** November 29, 2026 (after PR #8 merged as `38bac82b8`)
-**Feature Branches:** `feat/kiosk-phase-9` (part 1, merged via PR #8), `feat/kiosk-phase-9-part2` (step 3c, merged via PR #9), `feat/kiosk-phase-9-part3` (3d-1..3d-3, merged via PR #10), `feat/kiosk-phase-9-part4` (3d-4, 3d-5, merged via PR #11), `feat/kiosk-phase-9-part5` (3d-6 first stage, merged via PR #12), `feat/kiosk-phase-9-part6` (3d-6 ownership, merged via PR #13), `feat/kiosk-phase-9-part7` (3d-6 ingest isolation, merged via PR #14), `feat/kiosk-phase-9-part8` (3d-6 UI sweep, merged via PR #15), `feat/kiosk-phase-9-part9` (USB mount-scan CUE containment, merged via PR #16), `feat/kiosk-phase-9-part10` (KioskManager takes a context, merged via PR #17), `feat/kiosk-phase-9-part11` (subprocess runner, merged via PR #18), `feat/kiosk-phase-9-part12` (schema versions, busy timeout, visible DB fallback, merged via PR #19), `feat/kiosk-phase-9-part13` (one data root, UTF-8 host paths, merged via PR #20), `feat/kiosk-phase-9-part14` (DB transactions, merged via PR #21), `feat/kiosk-phase-9-part15` (Mode B two-phase publication, merged via PR #22), `feat/kiosk-phase-9-part16` (step 4 runtime gates, merged via PR #23), `feat/kiosk-phase-9-part17` (media manager move, merged via PR #24), `feat/kiosk-phase-9-part18` (step 6a, merged via PR #25), `feat/kiosk-phase-9-part19` (step 6b, merged via PR #27), `feat/kiosk-phase-9-part20` (step 7: tooling fixes and AGENTS.md landmarks, merged via PR #28), `feat/kiosk-phase-9-part21` (step 7: Phase 5–8 retrospective, ADRs, user guide, merged via PR #29), `feat/kiosk-phase-9-part22` (§9.4 upstream regression, merged via PR #30), `feat/kiosk-phase-9-part23` (§9.3 power-loss resilience, merged via PR #31), `feat/kiosk-phase-9-part24` (§9.1/§9.2 end-to-end validation, merged via PR #32), `fix/kiosk-scan-classification` (Backlog: software scan classification, merged via PR #35)
+**Feature Branches:** `feat/kiosk-phase-9` (part 1, merged via PR #8), `feat/kiosk-phase-9-part2` (step 3c, merged via PR #9), `feat/kiosk-phase-9-part3` (3d-1..3d-3, merged via PR #10), `feat/kiosk-phase-9-part4` (3d-4, 3d-5, merged via PR #11), `feat/kiosk-phase-9-part5` (3d-6 first stage, merged via PR #12), `feat/kiosk-phase-9-part6` (3d-6 ownership, merged via PR #13), `feat/kiosk-phase-9-part7` (3d-6 ingest isolation, merged via PR #14), `feat/kiosk-phase-9-part8` (3d-6 UI sweep, merged via PR #15), `feat/kiosk-phase-9-part9` (USB mount-scan CUE containment, merged via PR #16), `feat/kiosk-phase-9-part10` (KioskManager takes a context, merged via PR #17), `feat/kiosk-phase-9-part11` (subprocess runner, merged via PR #18), `feat/kiosk-phase-9-part12` (schema versions, busy timeout, visible DB fallback, merged via PR #19), `feat/kiosk-phase-9-part13` (one data root, UTF-8 host paths, merged via PR #20), `feat/kiosk-phase-9-part14` (DB transactions, merged via PR #21), `feat/kiosk-phase-9-part15` (Mode B two-phase publication, merged via PR #22), `feat/kiosk-phase-9-part16` (step 4 runtime gates, merged via PR #23), `feat/kiosk-phase-9-part17` (media manager move, merged via PR #24), `feat/kiosk-phase-9-part18` (step 6a, merged via PR #25), `feat/kiosk-phase-9-part19` (step 6b, merged via PR #27), `feat/kiosk-phase-9-part20` (step 7: tooling fixes and AGENTS.md landmarks, merged via PR #28), `feat/kiosk-phase-9-part21` (step 7: Phase 5–8 retrospective, ADRs, user guide, merged via PR #29), `feat/kiosk-phase-9-part22` (§9.4 upstream regression, merged via PR #30), `feat/kiosk-phase-9-part23` (§9.3 power-loss resilience, merged via PR #31), `feat/kiosk-phase-9-part24` (§9.1/§9.2 end-to-end validation, merged via PR #32), `fix/kiosk-scan-classification` (Backlog: software scan classification, merged via PR #35), `feat/kiosk-phase-9-part25` (§9.5: innoextract in the appliance image, in progress)
 **Reference Documents:**
 - [`DOSBox-X_Kiosk_Implementation_Plan.md` – Phase 9](./DOSBox-X_Kiosk_Implementation_Plan.md#phase-9-end-to-end-verification-hardening--merge-readiness)
 - [`kiosk_technical_review.md`](./kiosk_technical_review.md) (Phases 1–3 review)
@@ -44,7 +44,7 @@ This plan fixes the structure first. The end-to-end validation items (9.1–9.5 
 | **9.4** | Upstream regression: non-kiosk builds and a kiosk build without `-kiosk-mode` behave as upstream | ✅ Done: footprint check in the pre-commit hook, baseline-vs-HEAD harness, upstream CI on the fork, and the regressions they found (part 22, PR #30 `414de205b`, [below](#94-upstream-regression-part-22)) | PR #30 |
 | **9.3** | Power loss: repeated power cuts on one appliance disk; the catalog and data partition recover | ✅ Done: catalog check and backup restore, data-partition repair and notices, QEMU power-cut test (part 23, PR #31 `724d7d623`, [below](#93-power-loss-resilience-part-23)) | PR #31 |
 | **9.1, 9.2** | End-to-end validation: first-run appliance (MS-DOS 6.22 install, GOG import, scan) and populated system (DOS and Win9x titles, return, clean machine boots) | ✅ Done: run on the desktop build with real media, ten defects fixed, QEMU first-run test (part 24, PR #32 `8c243feed`, [below](#91-and-92-end-to-end-validation-part-24)) | PR #32 (`8c243feed`) |
-| **9.5** | Appliance items (see implementation plan) | ⬜ Next | — |
+| **9.5** | Appliance items (see implementation plan) | 🟡 In progress: innoextract shipped in the image, and a defconfig guard against silently dropped options (part 25, [below](#95-innoextract-in-the-appliance-image-part-25)); fixed USB SSDs (`DRIVE_FIXED`) and a real-hardware boot remain | part 25 |
 
 Test-suite size: 77 kiosk tests on `master` before Phase 9 → **108** after PR #8 → **110** after step 3c → **113** after 3d-1 → **114** after 3d-2 → **119** after 3d-3 → **122** after the PR #10 review fixes (3d-4/3d-5 are pure moves) → **131** after the PR #11 import-hardening fixes → **132** after 3d-6 → **137** after 3d-6 ownership → **140** after 3d-6 ingest isolation → **141** after the 3d-6 UI sweep → **143** after the USB mount-scan fix → **145** after its second review round → **146** after `KioskManager` takes a context → **153** after the subprocess runner → **159** after schema versions and the busy timeout → **160** after its toast fix → **164** after one data root and UTF-8 host paths → **172** after DB transactions → **175** after its review → **185** after Mode B two-phase publication and streamed injection → **188** after its review → **191** after the step 4 runtime gates → **195** after the media manager move → **198** on Linux after part 19 (three Linux-only eject tests; Windows stays at 195) → **196** (Windows) / **199** (Linux) after the §9.4 Z: gate → **224** / **228** after the §9.3 catalog recovery and data-partition notices (and its PR review) → **228** / **232** after its fourth review round → **233** / **236** after its fifth → **238** / **241** after its sixth → **247** / **250** after the §9.1/§9.2 validation fixes (part 24) → **250** / **253** after its PR #32 review → **251** / **254** after the second round → **255** / **258** after the scan classification fix → **256** / **259** after its PR #35 review (`--gtest_filter=Kiosk*`). Upstream's own 54 tests run beside them in every `-tests` build.
 
@@ -878,7 +878,7 @@ Extended: `RealHddMachineOnlyBootMountsIdleDispatchVolumeWithoutKioskGoBat` (the
 - **The Windows 95 CD install asks for the CD during the first boot.** Windows has no real-mode CD driver at that point, and the IDE CD driver comes later in hardware setup, so several "Insert disk" prompts appeared. Skipping or cancelling them worked, and `D:\WIN95` worked once Windows had its CD driver. The schema's `WIN9X_CAB_PRECOPY` install strategy (copy `\WIN95` to the disk before Setup) is not implemented; it is now in the Backlog for a later part.
 - **The El Torito boot image in A: is invisible to the overlay** (A: shows empty) and cannot be ejected, so Windows 95 Setup warns "remove all disks from floppy disk drives". The restart works anyway (fix 9).
 - **The Steam release of Atlantis embeds `ATLANTIS.000` in its Windows wrapper `.exe`.** The import succeeds but the game cannot start. The import's title comes from the archive's file name.
-- **`innoextract` is not in the appliance image**, so a GOG `.exe` import cannot work there (§9.5).
+- ~~**`innoextract` is not in the appliance image**, so a GOG `.exe` import cannot work there (§9.5).~~ Fixed in part 25 ([§9.5](#95-innoextract-in-the-appliance-image-part-25)).
 - **Scanning is manual.** It does not run after an install or a Mode B import.
 - **A hooked `AUTOEXEC.BAT` stops on an empty B:.** Booted where B: exists but is empty (outside the kiosk, or a real PC with two floppy drives), it stops at "General failure reading drive B". Inside the kiosk, B: now holds a dispatch floppy whenever C: boots, unless writing the idle dispatch image fails at the reboot (logged as "Could not build the idle dispatch floppy"); then B: is empty and the same stop can happen.
 - **Cosmetic:** a long machine name runs under the overlay's View combo, and dispatch floppy files are dated 1980.
@@ -891,6 +891,45 @@ Extended: `RealHddMachineOnlyBootMountsIdleDispatchVolumeWithoutKioskGoBat` (the
 - Appliance Build, BootTest and FirstRunTest.
 
 **Not covered:** the MS-DOS and Windows 95 installs on the appliance (keyboard-only ImGui under TCG was not worth it), Windows 98, Windows 3.x, and the dynamic CPU core on hardware.
+
+### §9.5: innoextract in the appliance image (part 25)
+
+**Cause.** Part 24 found that a GOG `setup_*.exe` cannot be imported on the appliance: `innoextract` was not in the image.
+- The defconfig had said `BR2_PACKAGE_INNOEXTRACT=y` since Phase 8, but Buildroot 2025.02 has no innoextract package.
+- Kconfig drops an unknown symbol without a warning, so the setting never reached `.config`, and nothing reported it.
+
+**Fix.**
+- **Package:** `contrib/kiosk/buildroot/package/innoextract`, a kiosk-local cmake package.
+  - It builds upstream master pinned at `6e9e34e` (2025-02-06, "1.10-dev"). Release 1.9 supports Inno Setup only up to 6.0.5, and current GOG installers use 6.1 or later.
+  - It needs Boost (iostreams, filesystem, date_time, system, program_options) and xz's liblzma.
+  - The build keeps Buildroot's toolchain flags (`SET_OPTIMIZATION_FLAGS=OFF`, no LTO, the default linker).
+  - It installs `/usr/bin/innoextract`, which `ArchiveImporter::FindInnoextractBinary` finds on the kiosk user's `PATH`.
+- **Guard:** the buildroot-runner's Defconfig now fails with `DROPPED: <line>` for any defconfig setting missing from the loaded `.config`.
+  - Its first run found `BR2_PACKAGE_INNOEXTRACT=y` and two stale lines, both removed:
+    - `BR2_TOOLCHAIN_BUILDROOT_WCHAR=y` (the option no longer exists; glibc always has wchar);
+    - `BR2_PACKAGE_MESA3D_OPENGL_GLX=n` (only visible with X11, so it never applied).
+- **Boot test:** `qemu-boot-test.sh` checks that the root filesystem ships an executable `/usr/bin/innoextract`.
+
+**Results.**
+- **Defconfig:** before the package, it failed with the three dropped lines. Afterwards it loads with nothing dropped.
+- **Boot-test check:** the new check failed on the old image.
+- **Target binary,** run with the image's own loader and libraries:
+  - every `NEEDED` library is in the root filesystem;
+  - `--info` reads the Eye of the Beholder GOG installer (Inno Setup 5.6.2);
+  - `--extract --lowercase --gog` exits 0 with 148 files and 37,445,827 bytes, identical to innoextract 1.9 on Windows, which part 24 used to import it.
+- **Builds:** the image builds.
+- **BootTest:** all 14 checks pass, including the new innoextract check.
+- **Unaffected checks:**
+  - Windows: `Debug SDL2` and 256/256 Kiosk tests;
+  - Linux: 313/313 tests;
+  - `upstream-footprint.ps1 -All`: no change.
+- **Guard on a planted CRLF defconfig:**
+  - it reports a non-existent symbol, and an `=n` that a later `=y` overrides;
+  - it passes a hidden `=n` and tolerates the CRs.
+
+**Not covered:**
+- **Import in the booted appliance:** a full Import GOG under QEMU, driving the ImGui UI by key under TCG, was left out.
+- **Inno Setup 6.1+:** no installer in the test media uses it.
 
 ### Backlog: functional bugs found during testing (outside the hardening refactor)
 Not part of steps 3–7; fix on their own `fix/` branch once the refactor PRs have merged.

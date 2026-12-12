@@ -318,9 +318,9 @@ flowchart TD
   - Verify standard DOSBox-X builds and legacy options run unaffected when `ENABLE_KIOSK` is disabled or `--kiosk-mode` is omitted.
   - Done in Phase 9 part 22: pre-commit footprint check, baseline-vs-HEAD harness and upstream CI on the fork; method and results in [`Phase9_Hardening_Plan.md` §9.4](./Phase9_Hardening_Plan.md#94-upstream-regression-part-22).
 - **9.5 Deferred Linux / Buildroot Bring-Up Items (from Phase 8):**
-  - Wire a verified no-X11 KMSDRM rendering path for Buildroot 2025.02 (GLES2/3 support in DOSBox-X's OpenGL/Kiosk renderer or no-X11 Desktop OpenGL provider, since Buildroot's `BR2_PACKAGE_SDL2_OPENGL` currently depends on X11).
-  - Run a full Linux/WSL2 Buildroot image build (`make BR2_EXTERNAL=.../contrib/kiosk/buildroot dosbox_x_kiosk_x86_64_defconfig`) and end-to-end UEFI/initramfs/OverlayFS boot test on target hardware or QEMU.
-  - Ship `innoextract` in the appliance image: without it a GOG `setup_*.exe` cannot be imported there (found in part 24).
+  - ~~Wire a verified no-X11 KMSDRM rendering path for Buildroot 2025.02~~ Done in Phase 9 step 6a (part 18, PR #25): desktop OpenGL through libglvnd and EGL on KMSDRM, without X11.
+  - ~~Run a full Linux/WSL2 Buildroot image build and an end-to-end UEFI/initramfs/OverlayFS boot test~~ Done in QEMU in step 6a (part 18) and repeated by the part 23 power-cut test. Booting on real target hardware is still open.
+  - ~~Ship `innoextract` in the appliance image~~ Done in Phase 9 part 25: Buildroot has no innoextract package, so the defconfig's `BR2_PACKAGE_INNOEXTRACT=y` had been ignored since Phase 8. The kiosk now builds its own (`contrib/kiosk/buildroot/package/innoextract`). Details in [`Phase9_Hardening_Plan.md` §9.5](./Phase9_Hardening_Plan.md#95-innoextract-in-the-appliance-image-part-25).
   - Evaluate optional opt-in support for Windows `DRIVE_FIXED` external USB SSDs (intentionally excluded from automatic Phase 8 hotplug polling to avoid waking/indexing external backup drives; accessible via the Media Pool File Picker).
 
 ---
