@@ -35,7 +35,7 @@ clean_path() {
 cmd_check() {
     missing=""
     for t in make gcc g++ git rsync bc cpio unzip file wget perl patch python3 \
-             qemu-system-x86_64 mtools debugfs e2fsck; do
+             qemu-system-x86_64 mtools debugfs e2fsck unsquashfs; do
         command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
     done
     # Buildroot needs GNU install: Ubuntu's default is GNU on older releases, uutils (with
@@ -83,6 +83,28 @@ cmd_defconfig() {
     kconfig_issues='recursive dependency\|Config\.in:[0-9]*:warning\|unmet direct dependencies\|defconfig:[0-9]*:warning'
     if grep -q "$kconfig_issues" "$LOG_DIR/defconfig.log"; then
         grep -A4 "$kconfig_issues" "$LOG_DIR/defconfig.log"
+    fi
+    # Kconfig drops an option without a word when its symbol does not exist or its dependencies
+    # are unmet (BR2_PACKAGE_INNOEXTRACT named no package from Phase 8 to part 25), so every
+    # setting in the defconfig must reach .config unchanged. A trailing CR is stripped first (it
+    # would fail every line). An X=n line passes when .config does not turn X on: Kconfig writes
+    # "# X is not set" for it, or nothing when X is hidden
+    dropped=0
+    cr=$(printf '\r')
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%"$cr"}
+        case "$line" in ''|'#'*) continue ;; esac
+        case "$line" in
+            *=n) if ! grep -q "^${line%=n}=" "$BR_OUT/.config"; then continue; fi ;;
+        esac
+        if ! grep -qxF -- "$line" "$BR_OUT/.config"; then
+            echo "DROPPED: $line"
+            dropped=$((dropped + 1))
+        fi
+    done < "$KIOSK_SRC/contrib/kiosk/buildroot/configs/dosbox_x_kiosk_x86_64_defconfig"
+    if [ "$dropped" -gt 0 ]; then
+        echo "DEFCONFIG: $dropped option(s) dropped (unknown symbol, unmet dependency, or overridden later in the defconfig)"
+        exit 1
     fi
     echo "DEFCONFIG: loaded into $BR_OUT"
 }

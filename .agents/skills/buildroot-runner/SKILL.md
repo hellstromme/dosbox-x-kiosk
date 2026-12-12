@@ -14,7 +14,7 @@ description: >-
 ## The loop
 
 1. **Sync**: `-Action Sync` mirrors the Windows working tree into `~/kiosk-src` in WSL: it checks out the current commit and applies the uncommitted diff. Untracked files are left out and listed; `git add -N` them first.
-2. **Configure**: after editing the defconfig or any `Config.in`, run `-Action Defconfig`. It prints Kconfig problems such as recursive dependencies.
+2. **Configure**: after editing the defconfig or any `Config.in`, run `-Action Defconfig`. It prints Kconfig problems such as recursive dependencies, and fails with `DROPPED: <line>` for any defconfig setting missing from the loaded `.config`. Kconfig drops a setting without a warning when its symbol does not exist (a package Buildroot lacks, a renamed option) or its dependencies are unmet. Fix it in the defconfig, or add the package under `contrib/kiosk/buildroot/package/`. An `X=n` line passes whenever `.config` leaves `X` off. A string value containing `"` or `\` would be re-escaped in `.config` and reported, but the defconfig has none.
 3. **Build**: `-Action Build [-Targets <t1>,<t2>] [-LogName <name>]`. No targets builds the whole image. Prints the exit code, elapsed time, last package stage, and on failure the first errors and the log tail. The full log is `~/br-logs/<name>.log` in WSL.
 4. **Boot test**: `-Action BootTest [-Wait 300]` runs `contrib/kiosk/buildroot/qemu-boot-test.sh` on the image. It prints PASS/FAIL per check and copies `serial.log`, `session.log` and `screen.png` to `-ResultDir`, which defaults to `%TEMP%\kiosk-boot-test`. Read `screen.png` to see the screen.
 5. **Power-cut test** (after changes to storage, the catalog or the data-partition scripts): `-Action PowerCutTest [-Cycles 10]` runs `qemu-powercut-test.sh`. It seeds a game that writes forever, cuts the power on the same disk at spread-out moments, and checks e2fsck, the catalog and the next boot each time. Then it does a final boot and a damaged-partition repair. It takes about 30 minutes under TCG, longer than a foreground shell call may run: start it in the background. It copies `results.txt` (one line per cut: how far the boot got, e2fsck, catalog, play count, game writes), `session.log` and `serial-<n>.log` to `-ResultDir`, which defaults to `%TEMP%\kiosk-powercut-test`.
@@ -60,7 +60,7 @@ Run full builds in the background: a build from an empty output directory takes 
 
 ```sh
 sudo apt install build-essential git rsync bc cpio unzip file wget python3 libncurses-dev perl patch \
-    qemu-system-x86 ovmf mtools e2fsprogs
+    qemu-system-x86 ovmf mtools e2fsprogs squashfs-tools
 git clone --branch 2025.02.20 --depth 1 https://gitlab.com/buildroot.org/buildroot.git ~/buildroot
 ```
 

@@ -1,0 +1,28 @@
+config BR2_PACKAGE_INNOEXTRACT
+	bool "innoextract"
+	depends on BR2_INSTALL_LIBSTDCPP # boost
+	depends on BR2_TOOLCHAIN_HAS_THREADS # boost
+	depends on BR2_USE_WCHAR # boost
+	depends on BR2_TOOLCHAIN_SUPPORTS_ALWAYS_LOCKFREE_ATOMIC_INTS # boost-filesystem
+	select BR2_PACKAGE_BOOST
+	select BR2_PACKAGE_BOOST_DATE_TIME
+	select BR2_PACKAGE_BOOST_FILESYSTEM
+	select BR2_PACKAGE_BOOST_IOSTREAMS
+	select BR2_PACKAGE_BOOST_PROGRAM_OPTIONS
+	select BR2_PACKAGE_BOOST_SYSTEM
+	select BR2_PACKAGE_XZ # liblzma: most GOG installers are LZMA-compressed
+	help
+	  Unpacks Inno Setup installers without running them. The kiosk's
+	  Import GOG / Steam runs it on GOG offline installers
+	  (setup_*.exe). Buildroot 2025.02 has no innoextract package;
+	  drop this one if a Buildroot upgrade adds it (the symbol
+	  would then be defined twice).
+
+	  Upstream master, pinned: release 1.9 stops at Inno Setup
+	  6.0.5, and current GOG installers use 6.1 or later.
+
+	  https://constexpr.org/innoextract/
+
+comment "innoextract needs a toolchain w/ C++, threads, wchar, lock-free atomics"
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
+		!BR2_USE_WCHAR || !BR2_TOOLCHAIN_SUPPORTS_ALWAYS_LOCKFREE_ATOMIC_INTS
