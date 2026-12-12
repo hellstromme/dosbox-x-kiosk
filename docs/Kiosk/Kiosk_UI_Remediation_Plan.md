@@ -69,8 +69,8 @@ Both decisions were taken on December 12, 2026: **D1 uses explicit container mac
 | Part | Scope | Findings | Status | Commits / PR |
 |---|---|---|---|---|
 | **A** | Input ownership: modals, overlay, countdown, D-pad repeat | F1, F2, F6, F18 (input) | ✅ Merged: Esc/B close modals, overlay nav has one owner (disk cards made navigable), Enter/A boots from the countdown, D-pad/hat/unmapped-axis repeat; 263 kiosk tests (+7) | `bbbf0a63d`, PR #41 |
-| **B** | Data safety: delete/remove warnings, container machines, overrides, default target | F3, F4, F7, F21 | 🟡 In review on `fix/kiosk-ui-data-safety`: schema v4 `machines.is_container` (migrated by the D1 rule, plus no hard disk), imports reuse containers only, one delete dialog that names dependents (machines, items, pool images), hardware change keeps overrides in one transaction, auto-boot resets when its target goes; 267 kiosk tests (+4) | |
-| **C** | Carousel selection by id; empty-search Enter | F5, F9 | ⬜ Not started | |
+| **B** | Data safety: delete/remove warnings, container machines, overrides, default target | F3, F4, F7, F21 | ✅ Merged: schema v4 `machines.is_container` (migrated by the D1 rule, plus no hard disk and at least one imported item), imports reuse containers only, one delete dialog that names dependents (machines, items, pool images) and refuses a container that filled meanwhile, hardware change keeps overrides in one transaction, auto-boot resets when its target goes; 267 kiosk tests (+4) | `eb0d2650f`, `2fa0ab55b`, `2792c4e2b`, PR #42 |
+| **C** | Carousel selection by id; empty-search Enter | F5, F9 | 🟡 In review on `fix/kiosk-ui-carousel-selection`: Games, Applications and Machines keep the selection by id (re-found after every catalog reload; a gone item hands over to the neighbour at its position), Enter on a filter that matches nothing does nothing and the carousel says no titles match; 268 kiosk tests (+1) | |
 | **D** | Confirmations and exit wording | F8 | ⬜ Not started (needs A) | |
 | **E** | 10-foot readability: font, scale, sizes | F10 | ⬜ Not started | |
 | **F** | Settings: labels, hotkey, theme preview, slider clamps | F12, F14 | ⬜ Not started (after E) | |
@@ -167,6 +167,8 @@ Tests: migration test (a v(N-1) file with a container, a user machine, and a use
 - Machines tab: same, with `"default"` as the id of the Quick Start slot.
 - F9: on Games/Applications, `ACTION_CONFIRM` with no visible items launches Quick DOS only when no search filter is active (the empty-library state offers that button). With an active filter it does nothing.
 - Update the comment at `kiosk_ui.cpp:557-559` to match.
+
+- *As built:* `KioskUI::EnsureCatalogCacheLoaded` calls `ViewCarousel::SyncSelections()` after each reload, so the "neighbour at the old index" is the item's latest position even when no frame renders between two changes. A filter that matches nothing shows "No games match ..." instead of the empty-library card and its Boot Default button.
 
 Tests: favourite the 5th of 6 items → the same item stays selected and moves to index 0; a second F unfavourites the same item; a catalog change that inserts an item before the selection keeps the selection; Enter with a non-matching filter does not change state.
 
