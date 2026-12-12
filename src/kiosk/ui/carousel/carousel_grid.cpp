@@ -273,6 +273,7 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
         ImGui::SameLine();
         if (ImGui::Button("Clear##ClearSearch")) {
             SetSearchFilter("");
+            items = FilterAndSortCatalogItems(ui.GetCachedItems(), item_type, m_search_filter);
         }
     }
     ImGui::SameLine();
