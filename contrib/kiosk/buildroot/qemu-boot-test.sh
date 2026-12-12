@@ -18,7 +18,7 @@
 #   - MIDI opened through FluidSynth with a soundfont (the VM has no sound card: QEMU's HDA
 #     codecs don't probe under TCG, so audio output itself is not exercised);
 #   - with GROW: the data partition and its filesystem grew into the added space;
-#   - the root filesystem ships an executable /usr/bin/innoextract (GOG import).
+#   - the booted disk's root partition ships an executable /usr/bin/innoextract (GOG import).
 # Outputs in <out-dir>: serial.log, screen.png, session.log.
 # qemu-powercut-test.sh cuts the power repeatedly on one disk; both use qemu-lib.sh.
 set -eu
@@ -104,10 +104,14 @@ if [ -n "$GROW" ]; then check "data partition grew into the added $GROW" data_gr
 check "desktop OpenGL context" grep -aq "OpenGL Version : [0-9]" "$OUT/session.log"
 grep -a 'OpenGL Version' "$OUT/session.log" || true
 # Import GOG / Steam finds innoextract on PATH; Buildroot has no package for it, so the kiosk
-# ships its own (package/innoextract). The squashfs is the root filesystem inside the disk image.
-check "innoextract shipped in the root filesystem" \
-    sh -c 'command -v unsquashfs >/dev/null || { echo "  unsquashfs missing (squashfs-tools)"; exit 1; }
-           unsquashfs -lls "$1" usr/bin/innoextract 2>/dev/null |
-           grep -q "^-..x.* squashfs-root/usr/bin/innoextract$"' _ "$IMAGES/rootfs.squashfs"
+# ships its own (package/innoextract). Read from the booted disk's root partition (2, squashfs),
+# not images/rootfs.squashfs, which could be newer than the disk image.
+root_has_innoextract() {
+    command -v unsquashfs >/dev/null || { echo "  unsquashfs missing (squashfs-tools)"; return 1; }
+    set -- $(part_bytes "$DISK" 2)
+    unsquashfs -o "$1" -lls "$DISK" usr/bin/innoextract 2>/dev/null |
+        grep -q "^-..x.* squashfs-root/usr/bin/innoextract$"
+}
+check "innoextract shipped in the booted root partition" root_has_innoextract
 echo "Outputs: $OUT"
 exit "$FAIL"

@@ -908,7 +908,7 @@ Extended: `RealHddMachineOnlyBootMountsIdleDispatchVolumeWithoutKioskGoBat` (the
   - Its first run found `BR2_PACKAGE_INNOEXTRACT=y` and two stale lines, both removed:
     - `BR2_TOOLCHAIN_BUILDROOT_WCHAR=y` (the option no longer exists; glibc always has wchar);
     - `BR2_PACKAGE_MESA3D_OPENGL_GLX=n` (only visible with X11, so it never applied).
-- **Boot test:** `qemu-boot-test.sh` checks that the root filesystem ships an executable `/usr/bin/innoextract`.
+- **Boot test:** `qemu-boot-test.sh` checks that the booted disk's root partition (partition 2, read with `unsquashfs -o`) ships an executable `/usr/bin/innoextract`.
 
 **Results.**
 - **Defconfig:** before the package, it failed with the three dropped lines. Afterwards it loads with nothing dropped.
