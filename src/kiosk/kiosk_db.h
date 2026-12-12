@@ -155,6 +155,9 @@ public:
     bool GetItemsForMachine(const std::string& machine_id, std::vector<CatalogItemRecord>& out_items);
     bool InsertCatalogItem(const CatalogItemRecord& item);
     bool UpdateCatalogItem(const CatalogItemRecord& item);
+    // Changes only item_type, so a stale cached copy cannot undo a newer icon or play count.
+    // False when the id or type is empty or no row has that id
+    bool SetCatalogItemType(const std::string& id, const std::string& item_type);
     bool DeleteCatalogItem(const std::string& id);
     bool IncrementPlayCount(const std::string& id);
 

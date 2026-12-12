@@ -75,7 +75,6 @@ void ViewCarousel::RenderContextActionsModal() {
                 ImGui::CloseCurrentPopup();
             }
 
-            // Allow switching Hardware Archetype for INTEGRATED_AUTOEXEC container items
             const std::vector<CatalogItemRecord>& cached_items = ui.GetCachedItems();
             const CatalogItemRecord* cur_item = nullptr;
             for (size_t i = 0; i < cached_items.size(); ++i) {
@@ -84,6 +83,25 @@ void ViewCarousel::RenderContextActionsModal() {
                     break;
                 }
             }
+
+            // Correct a scan's Games/Applications guess; a rescan keeps the stored type
+            if (cur_item) {
+                const bool is_game = (cur_item->item_type == "GAME");
+                if (ImGui::Button(is_game ? "Move to Applications" : "Move to Games", ImVec2(-1.0f, 32.0f))) {
+                    // Only the type is written, so a scan's newer icon or play count survives
+                    const std::string title = cur_item->title;
+                    if (KioskUI::Core().db.SetCatalogItemType(m_context_modal_target_id, is_game ? "APPLICATION" : "GAME")) {
+                        ui.InvalidateCatalogCache();
+                        ui.ShowToast("Moved '" + title + "' to " + (is_game ? "Applications" : "Games"));
+                    } else {
+                        ui.ShowToast("Could not move '" + title + "'.");
+                    }
+                    m_show_context_modal = false;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+
+            // Allow switching Hardware Archetype for INTEGRATED_AUTOEXEC container items
             if (cur_item && cur_item->launch_mechanism == LaunchMechanism::INTEGRATED_AUTOEXEC) {
                 static const char* kArchLabels[5] = {
                     "XT 8088 (4.77 MHz, CGA)",

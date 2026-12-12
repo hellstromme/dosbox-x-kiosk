@@ -994,6 +994,57 @@ int ImageCrawler::ScoreDosCandidate(
     return score;
 }
 
+std::string ImageCrawler::ClassifyItemType(
+    const std::string& exe_name,
+    const std::vector<std::string>& guest_dirs,
+    const std::string& default_type
+) {
+    static const char* kApplicationExes[] = {
+        "WP.EXE", "WS.EXE", "WORD.EXE", "WORKS.EXE", "123.EXE", "LOTUS.EXE", "QPRO.EXE",
+        "DBASE.EXE", "PARADOX.EXE", "NC.EXE", "VC.EXE", "XTREE.EXE", "XTGOLD.EXE",
+        "PCTOOLS.EXE", "NU.EXE", "TURBO.EXE", "TC.EXE", "BC.EXE", "QB.EXE", "QBASIC.EXE",
+        "DPAINT.EXE", "EDIT.COM", "PROCOMM.EXE", "TELIX.EXE"
+    };
+    static const char* kApplicationDirs[] = {
+        "UTILS", "UTIL", "UTILITY", "APPS", "APP", "TOOLS", "WP51", "WP60", "WP", "LOTUS",
+        "NC", "TP", "TC", "BC", "BORLANDC", "QB45", "WORD", "WORKS", "OFFICE", "ACCESSORIES"
+    };
+    static const char* kGameDirs[] = {
+        "GAMES", "GAME", "SIERRA", "LUCASART", "LUCASARTS", "APOGEE", "GOG GAMES"
+    };
+
+    const std::string exe = SignatureMatcher::ExtractUpperBasename(exe_name);
+    for (size_t i = 0; i < sizeof(kApplicationExes) / sizeof(kApplicationExes[0]); ++i) {
+        if (exe == kApplicationExes[i]) return "APPLICATION";
+    }
+
+    for (size_t d = 0; d < guest_dirs.size(); ++d) {
+        // Folder names nearest first: "C:\UTILS\NC" -> NC, UTILS (the drive is not a folder)
+        std::vector<std::string> parts;
+        std::string cur;
+        const std::string path = ToUpperAscii(guest_dirs[d]);
+        for (size_t i = 0; i <= path.size(); ++i) {
+            if (i == path.size() || path[i] == '\\' || path[i] == '/') {
+                if (!cur.empty() && !(parts.empty() && cur.size() == 2 && cur[1] == ':')) {
+                    parts.push_back(cur);
+                }
+                cur.clear();
+            } else {
+                cur += path[i];
+            }
+        }
+        for (size_t p = parts.size(); p-- > 0;) {
+            for (size_t i = 0; i < sizeof(kApplicationDirs) / sizeof(kApplicationDirs[0]); ++i) {
+                if (parts[p] == kApplicationDirs[i]) return "APPLICATION";
+            }
+            for (size_t i = 0; i < sizeof(kGameDirs) / sizeof(kGameDirs[0]); ++i) {
+                if (parts[p] == kGameDirs[i]) return "GAME";
+            }
+        }
+    }
+    return default_type;
+}
+
 static void StbAppendPngToVector(void* context, void* data, int size) {
     if (!context || !data || size <= 0) return;
     std::vector<uint8_t>* buf = static_cast<std::vector<uint8_t>*>(context);
@@ -1490,7 +1541,9 @@ std::vector<ImageCrawler::CrawlResult> ImageCrawler::ScanMountedVfs(
                 cr.executable = (ToUpperAscii(work_dir) == ToUpperAscii(dir_part)) ? file_part : canonical_target;
                 cr.arguments = lnk.arguments;
                 cr.launch_mechanism = LaunchMechanism::WIN9X_RUNONCE_HOOK;
-                cr.item_type = "APPLICATION";
+                // The Start Menu folder first (Programs\Games), then the target's own
+                cr.item_type = ClassifyItemType(file_part, std::vector<std::string>{cur.guest_dir, dir_part},
+                                                "APPLICATION");
 
                 // Inspect target binary for fingerprint & icon
                 std::vector<uint8_t> bin;
@@ -1582,7 +1635,9 @@ std::vector<ImageCrawler::CrawlResult> ImageCrawler::ScanMountedVfs(
                     cr.executable = file_part;
                     cr.arguments = it.arguments;
                     cr.launch_mechanism = LaunchMechanism::WIN3X_PROGMAN_HOOK;
-                    cr.item_type = (ToUpperAscii(it.group_title).find("GAME") != std::string::npos) ? "GAME" : "APPLICATION";
+                    cr.item_type = (ToUpperAscii(it.group_title).find("GAME") != std::string::npos)
+                                       ? "GAME"
+                                       : ClassifyItemType(file_part, std::vector<std::string>{dir_part}, "APPLICATION");
 
                     // Check fingerprint & IGNORE_SYSTEM signature before extracting icon PNG
                     std::vector<uint8_t> bin;
@@ -1804,9 +1859,10 @@ std::vector<ImageCrawler::CrawlResult> ImageCrawler::ScanMountedVfs(
                 cr.title = meta.title;
                 cr.developer = meta.developer;
                 cr.release_year = meta.release_year;
-                cr.item_type = (c.fp.format == KioskExecFormat::WIN16_NE || c.fp.format == KioskExecFormat::WIN32_PE)
-                                   ? "APPLICATION"
-                                   : "GAME";
+                const bool is_windows = (c.fp.format == KioskExecFormat::WIN16_NE ||
+                                         c.fp.format == KioskExecFormat::WIN32_PE);
+                cr.item_type = ClassifyItemType(c.entry.name, std::vector<std::string>{node.guest_path},
+                                                is_windows ? "APPLICATION" : "GAME");
             }
 
             // Attempt icon extraction (NE/PE embedded icon, or companion .ICO in same folder)

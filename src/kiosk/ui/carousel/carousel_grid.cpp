@@ -433,6 +433,22 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
             m_caddy_modal_target_name = focused.title;
             m_caddy_modal_bindings = KioskUI::Core().db.GetCaddyBindingsForItem(focused.id);
         }
+        wrap_if_needed(185.0f);
+        const bool focused_is_game = (focused.item_type == "GAME");
+        if (ImGui::Button(focused_is_game ? "Move to Applications" : "Move to Games", ImVec2(185.0f, 34.0f))) {
+            // A rescan keeps the stored type, so this corrects a wrong guess for good. Only the type
+            // is written: the cached copy may predate a scan's icon backfill or a play count
+            const std::string title = focused.title;
+            if (KioskUI::Core().db.SetCatalogItemType(focused.id, focused_is_game ? "APPLICATION" : "GAME")) {
+                ui.InvalidateCatalogCache();
+                ui.ShowToast("Moved '" + title + "' to " + (focused_is_game ? "Applications" : "Games"));
+                // The item leaves this carousel: keep the selection on a remaining neighbour
+                if (selected_idx >= count - 1) selected_idx = count - 2;
+                if (selected_idx < 0) selected_idx = 0;
+            } else {
+                ui.ShowToast("Could not move '" + title + "'.");
+            }
+        }
         wrap_if_needed(155.0f);
         if (ImGui::Button("Set as Default Boot", ImVec2(155.0f, 34.0f))) {
             KioskConfigRecord cfg = ui.GetCachedConfig();
