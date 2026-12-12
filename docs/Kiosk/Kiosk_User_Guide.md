@@ -84,7 +84,7 @@ The countdown screen shows these as a legend; it has no buttons.
 | `M` | `Start` | Context actions (favorite, caddy, set as default boot, remove or delete) |
 | `Alt+Enter` or `F11` on its own | | Fullscreen / windowed (also the button in the header) |
 
-The mouse works everywhere. The header has the tabs, **Quick DOS** (boot plain DOSBox-X) and **Exit Kiosk**.
+The mouse works everywhere. The header has the tabs and **Quick DOS** (boot plain DOSBox-X); the footer ends with **Exit to Desktop** (**Restart Kiosk** on the appliance), which asks first.
 
 ### Live emulation (`STATE_EMULATION_RUNNING`)
 
@@ -188,7 +188,7 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
 3. **List view:** `V`, `F2` or controller `Y` switches between shelf and list.
 4. **Floppy swap:** pick another floppy and press `Enter`. The `IN DRIVE A:` badge moves and the footer shows `FDC 0x3F7 DSKCHG 100ms`. Toggle **WP: Writable / WP: LOCKED** and check that `ECHO TEST > A:\TEST.TXT` fails only when locked. **Eject Door** makes `DIR A:` report not ready until a disk is inserted again. During a `REAL_HDD_BOOT` item launch, `B:` shows **SYSTEM DISPATCH - LOCKED**.
 5. **CD swap:** insert another `.iso` / `.cue` on `D:` (from the caddy, or **[+] Global Media / USB**). The footer shows `ATAPI Unit Attention 0x06/0x28`, and after resuming `DIR D:` (or Explorer in Win9x) shows the new disc. The **CD Vol** slider changes CD audio volume live.
-6. **Footer:** **Send Ctrl+Alt+Del Reboot** warm-reboots the guest; **Quit to Kiosk Hub** ends the session.
+6. **Footer:** **Send Ctrl+Alt+Del Reboot** warm-reboots the guest; **Quit to Kiosk Hub** ends the session. Both lose unsaved work in the guest, so each takes two presses: the first changes the label to *"Press again to reboot"* / *"Press again to quit"* and warns that unsaved progress is lost; a second press within 3 seconds acts (a double-click does not count). After 3 seconds the button reverts.
 
 ### Phase 5: the hub and the New Machine wizard
 1. **Navigation:** start with `-kiosk-skip-countdown`. Move through **Games**, **Applications**, **Machines**, **Media Pool**, **+ New Machine** and **Settings** with the keyboard, then with a controller only (D-pad, `A`, `B`, `LB`/`RB`), then with the mouse. Each input moves the selection once; nothing moves twice.
@@ -232,7 +232,7 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
 2. **Use from the stick:** bind an image from the stick to a caddy and launch it.
 3. **Safe Eject:** in **Media Pool**, press **Safe Eject** for the volume. When the OS confirms, a toast says *"Removable drive '<label>' disconnected."* and its images leave the pool. With a file on the stick open elsewhere, the eject fails and says so.
 4. **Unplug without ejecting:** pull the stick during a session; the guest drives that used it are ejected. **Rescan Drives** picks up changes made outside the kiosk.
-5. **Exit:** **Exit Kiosk** (header), **Exit Kiosk to Host OS** (**Settings**) or **Exit Kiosk** on the countdown quits to the desktop.
+5. **Exit:** **Exit to Desktop** (footer or **Settings**) asks for confirmation, then quits to the desktop; Esc or B cancels. On the appliance the same button reads **Restart Kiosk**: the kiosk service starts it again.
 
 ---
 

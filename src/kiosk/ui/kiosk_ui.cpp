@@ -8,6 +8,7 @@
 #include "view_carousel.h"
 #include "view_wizard.h"
 #include "runtime_overlay.h"
+#include "confirm_modal.h"
 #include "../kiosk_main.h"
 #include "../kiosk_context.h"
 #include "../kiosk_db.h"
@@ -30,6 +31,20 @@ extern bool Kiosk_IsPreBootFullscreen(void);
 extern void Kiosk_TogglePreBootFullscreen(void);
 
 namespace {
+
+// "Restart Kiosk" on the appliance (its service starts it again), "Exit to Desktop" elsewhere
+const KioskExitWording& ExitWording() {
+    static const KioskExitWording wording = KioskExitWordingFor(KioskHost::DetectHostProfile());
+    return wording;
+}
+
+// Asks before leaving the kiosk; the footer and Settings both use it
+void AskToExitKiosk() {
+    const KioskExitWording& w = ExitWording();
+    KioskConfirmModal::GetInstance().Open(w.action, w.body, w.action, []() {
+        KioskUI::GetInstance().GetManager().RequestApplianceExit();
+    });
+}
 
 // Whether the innermost open popup is a modal (a kiosk dialog) rather than a combo list or menu.
 // A popup opened this frame has no window yet; it counts as not modal, so back is left to ImGui.
@@ -584,7 +599,9 @@ void KioskUI::ProcessPendingInputActions() {
         // (only an unmapped joystick's button 1 gets here; ImGui handles Esc / B for it): close it.
         if (popup_open) {
             if (action == KioskInputAction::ACTION_BACK) {
-                if (IsTopPopupModal()) {
+                if (KioskConfirmModal::GetInstance().IsOpen()) {
+                    KioskConfirmModal::GetInstance().Cancel();
+                } else if (IsTopPopupModal()) {
                     ViewCarousel::GetInstance().HandleAction(m_active_tab, action);
                 } else {
                     ImGuiContext& g = *ImGui::GetCurrentContext();
@@ -766,8 +783,8 @@ void KioskUI::RenderSettingsTab() {
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("Exit Kiosk to Host OS", ImVec2(190.0f, 36.0f))) {
-        GetManager().RequestApplianceExit();
+    if (ImGui::Button(ExitWording().action, ImVec2(190.0f, 36.0f))) {
+        AskToExitKiosk();
     }
 }
 
@@ -899,14 +916,15 @@ void KioskUI::RenderInteractiveShell() {
         ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
         ImGui::TextUnformatted(hint_text);
         ImGui::PopStyleColor();
-        const float exit_btn_w = 88.0f;
+        const float exit_btn_w = ImGui::CalcTextSize(ExitWording().action).x + ImGui::GetStyle().FramePadding.x * 2.0f;
         if (ImGui::GetItemRectMax().x + 12.0f + exit_btn_w <= win_right) {
             ImGui::SameLine((std::max)(ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + 12.0f,
                                        ImGui::GetWindowContentRegionMax().x - exit_btn_w));
         }
-        if (ImGui::SmallButton("Exit Kiosk")) {
-            GetManager().RequestApplianceExit();
+        if (ImGui::SmallButton(ExitWording().action)) {
+            AskToExitKiosk();
         }
+        KioskConfirmModal::GetInstance().Render();
     }
     ImGui::End();
     ImGui::PopStyleVar();

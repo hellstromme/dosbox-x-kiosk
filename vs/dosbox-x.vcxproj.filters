@@ -1947,6 +1947,9 @@
     <ClCompile Include="..\src\kiosk\ui\carousel\carousel_modals.cpp">
       <Filter>Sources\kiosk\ui\carousel</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\kiosk\ui\confirm_modal.cpp">
+      <Filter>Sources\kiosk\ui</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\aviwriter\avi.h">
@@ -3085,6 +3088,9 @@
     </ClInclude>
     <ClInclude Include="..\src\kiosk\ui\carousel\carousel_internal.h">
       <Filter>Sources\kiosk\ui\carousel</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\kiosk\ui\confirm_modal.h">
+      <Filter>Sources\kiosk\ui</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

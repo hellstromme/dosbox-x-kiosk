@@ -92,6 +92,16 @@ public:
     // The caddy entry that has (or last had) navigation focus
     int GetSelectedCaddyIndex() const { return m_selected_caddy_index; }
 
+    // Quit to Kiosk Hub and Ctrl+Alt+Del lose the guest's unsaved work, and Esc belongs to
+    // resume here, so they take two presses: the first arms the button for kArmWindowMs and
+    // changes its label, a second press within that acts. Arming one disarms the other.
+    enum class ArmedAction { NONE, REBOOT, QUIT };
+    static const uint32_t kArmWindowMs = 3000;
+    static const uint32_t kArmMinGapMs = 250; // A second press sooner than this (a double-click) does not act
+    // True when this press should act (the button was armed and still is); otherwise arms it
+    bool PressArmable(ArmedAction which, uint32_t now_ms);
+    bool IsArmed(ArmedAction which, uint32_t now_ms) const;
+
 private:
     RuntimeOverlay() = default;
 
@@ -116,6 +126,8 @@ private:
     std::string m_active_machine_name;
     std::string m_active_item_title;
     std::string m_status_message;
+    ArmedAction m_armed = ArmedAction::NONE;
+    uint32_t m_armed_at_ms = 0;
 };
 
 #endif // DOSBOX_KIOSK_RUNTIME_OVERLAY_H

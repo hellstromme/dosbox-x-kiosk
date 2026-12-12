@@ -26,6 +26,7 @@
 #include "ui/view_wizard.h"
 #include "ui/view_disk_caddy.h"
 #include "ui/runtime_overlay.h"
+#include "ui/confirm_modal.h"
 #include "kiosk_main.h"
 #include "control.h"
 #include "kiosk_core.h"
@@ -5698,6 +5699,89 @@ TEST(KioskShellModalTest, CarouselSelectionFollowsItsItem) {
     carousel.ResetTransientModals();
     mgr.Shutdown();
     db.Close();
+}
+
+// Kiosk UI remediation Part D (F8): leaving the kiosk asks first, Esc / B cancels, and the
+// wording says what happens on this host
+TEST(KioskShellModalTest, ConfirmModalActsOnlyOnConfirm) {
+    KioskConfirmModal& modal = KioskConfirmModal::GetInstance();
+    int calls = 0;
+    modal.Open("Restart Kiosk", "Restart the kiosk?", "Restart Kiosk", [&calls]() { ++calls; });
+    EXPECT_TRUE(modal.IsOpen());
+    EXPECT_EQ(modal.GetConfirmLabel(), "Restart Kiosk");
+    modal.Cancel();
+    EXPECT_FALSE(modal.IsOpen());
+    EXPECT_FALSE(modal.Confirm()) << "nothing open: nothing to confirm";
+    EXPECT_EQ(calls, 0);
+    modal.Open("Restart Kiosk", "Restart the kiosk?", "Restart Kiosk", [&calls]() { ++calls; });
+    EXPECT_TRUE(modal.Confirm());
+    EXPECT_FALSE(modal.IsOpen());
+    EXPECT_EQ(calls, 1);
+
+    EXPECT_STREQ(KioskExitWordingFor(KioskHostProfile::APPLIANCE_KMSDRM).action, "Restart Kiosk");
+    EXPECT_STREQ(KioskExitWordingFor(KioskHostProfile::DESKTOP_BIG_PICTURE).action, "Exit to Desktop");
+
+    // In the shell, Esc and gamepad B close it without acting and without leaving the kiosk
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+    ui.SetActiveTab(KioskHubTab::SETTINGS);
+    RenderShellFrames(ui, 1);
+    KioskInputRouter::GetInstance().ClearPendingActions();
+
+    SDL_Event esc = {};
+    esc.type = SDL_KEYDOWN;
+    esc.key.keysym.sym = SDLK_ESCAPE;
+    SDL_Event pad_b = {};
+    pad_b.type = SDL_CONTROLLERBUTTONDOWN;
+    pad_b.cbutton.button = SDL_CONTROLLER_BUTTON_B;
+    const SDL_Event* backs[2] = {&esc, &pad_b};
+    for (int b = 0; b < 2; ++b) {
+        modal.Open("Exit to Desktop", "Close DOSBox-X Kiosk?", "Exit to Desktop", [&calls]() { ++calls; });
+        RenderShellFrames(ui, 2);
+        ASSERT_TRUE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) << "back input " << b;
+        ui.ProcessEvent(backs[b]);
+        RenderShellFrames(ui, 2);
+        EXPECT_FALSE(modal.IsOpen()) << "back input " << b;
+        EXPECT_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) << "back input " << b;
+        EXPECT_EQ(KioskHubTab::SETTINGS, ui.GetActiveTab());
+        EXPECT_EQ(KioskState::STATE_SHELL_INTERACTIVE, mgr.GetState());
+    }
+    EXPECT_EQ(calls, 1);
+
+    mgr.Shutdown();
+    KioskDatabase::GetInstance().Close();
+}
+
+// Kiosk UI remediation Part D (F8): the overlay's Quit and Ctrl+Alt+Del act on a second press
+// within the arm window only
+TEST(KioskRuntimeOverlayTest, QuitAndRebootNeedASecondPressInTime) {
+    typedef RuntimeOverlay::ArmedAction Armed;
+    RuntimeOverlay& ov = RuntimeOverlay::GetInstance();
+    const uint32_t t0 = 100000;
+    const uint32_t window = RuntimeOverlay::kArmWindowMs;
+    EXPECT_FALSE(ov.PressArmable(Armed::QUIT, t0)) << "the first press only arms";
+    EXPECT_TRUE(ov.IsArmed(Armed::QUIT, t0 + window - 1));
+    EXPECT_FALSE(ov.IsArmed(Armed::QUIT, t0 + window)) << "the arm expires";
+    EXPECT_FALSE(ov.PressArmable(Armed::QUIT, t0 + window + 500)) << "a late press re-arms, it does not act";
+    EXPECT_FALSE(ov.PressArmable(Armed::QUIT, t0 + window + 600)) << "a double-click does not act";
+    EXPECT_TRUE(ov.IsArmed(Armed::QUIT, t0 + window + 601)) << "and leaves it armed";
+    EXPECT_TRUE(ov.PressArmable(Armed::QUIT, t0 + window + 1000));
+    EXPECT_FALSE(ov.IsArmed(Armed::QUIT, t0 + window + 1001)) << "acting disarms";
+
+    // Arming one button disarms the other
+    EXPECT_FALSE(ov.PressArmable(Armed::REBOOT, t0));
+    EXPECT_FALSE(ov.PressArmable(Armed::QUIT, t0 + 10));
+    EXPECT_FALSE(ov.IsArmed(Armed::REBOOT, t0 + 20));
+    EXPECT_FALSE(ov.PressArmable(Armed::REBOOT, t0 + 30));
+    EXPECT_TRUE(ov.PressArmable(Armed::REBOOT, t0 + 30 + RuntimeOverlay::kArmMinGapMs));
+
+    // Across SDL_GetTicks wrap-around
+    EXPECT_FALSE(ov.PressArmable(Armed::QUIT, 0xFFFFFF00u));
+    EXPECT_TRUE(ov.PressArmable(Armed::QUIT, 0x00000200u)); // 0x300 ms later
 }
 
 TEST(KioskCarouselTest, ValidatesDriveMediaCompatibilityAndComputesMaxSlotOrder) {

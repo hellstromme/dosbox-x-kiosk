@@ -126,7 +126,29 @@ void RuntimeOverlay::ToggleViewMode() {
             (m_view_mode == CaddyViewMode::SKEUOMORPHIC) ? "SKEUOMORPHIC" : "LIST");
 }
 
+const uint32_t RuntimeOverlay::kArmWindowMs;
+const uint32_t RuntimeOverlay::kArmMinGapMs;
+
+bool RuntimeOverlay::IsArmed(ArmedAction which, uint32_t now_ms) const {
+    // Unsigned difference: correct across SDL_GetTicks wrap-around
+    return which != ArmedAction::NONE && m_armed == which && (now_ms - m_armed_at_ms) < kArmWindowMs;
+}
+
+bool RuntimeOverlay::PressArmable(ArmedAction which, uint32_t now_ms) {
+    if (IsArmed(which, now_ms) && (now_ms - m_armed_at_ms) < kArmMinGapMs) {
+        return false; // A double-click or bounce: still armed, waiting for a deliberate press
+    }
+    if (IsArmed(which, now_ms)) {
+        m_armed = ArmedAction::NONE;
+        return true;
+    }
+    m_armed = which;
+    m_armed_at_ms = now_ms;
+    return false;
+}
+
 void RuntimeOverlay::OnEnterOverlay() {
+    m_armed = ArmedAction::NONE; // A press armed in an earlier visit does not carry over
     m_session_caddy.clear();
     m_global_pool_cache.clear();
     m_selected_caddy_index = 0;
@@ -927,13 +949,27 @@ void RuntimeOverlay::RenderFooterBar() {
     if (ImGui::Button("Resume Game [Esc / F12+D]", ImVec2(220.0f, 34.0f))) {
         KioskUI::Manager().ResumeEmulation();
     }
+    // Two presses to act (see PressArmable). The ## ids stay fixed, so the button keeps
+    // navigation focus when its label changes.
+    // The labels keep the buttons' widths, so the row fits a 640-wide screen; the warning goes
+    // on its own line.
+    const uint32_t now = SDL_GetTicks();
+    const bool reboot_armed = IsArmed(ArmedAction::REBOOT, now);
     ImGui::SameLine();
-    if (ImGui::Button("Send Ctrl+Alt+Del Reboot", ImVec2(210.0f, 34.0f))) {
-        SendCtrlAltDelToGuest();
+    if (ImGui::Button(reboot_armed ? "Press again to reboot##OverlayReboot" : "Send Ctrl+Alt+Del Reboot##OverlayReboot",
+                      ImVec2(210.0f, 34.0f))) {
+        if (PressArmable(ArmedAction::REBOOT, now)) SendCtrlAltDelToGuest();
     }
+    const bool quit_armed = IsArmed(ArmedAction::QUIT, now);
     ImGui::SameLine();
-    if (ImGui::Button("Quit to Kiosk Hub", ImVec2(190.0f, 34.0f))) {
-        KioskUI::Manager().AbortSessionToShell();
+    if (ImGui::Button(quit_armed ? "Press again to quit##OverlayQuit" : "Quit to Kiosk Hub##OverlayQuit",
+                      ImVec2(190.0f, 34.0f))) {
+        if (PressArmable(ArmedAction::QUIT, now)) KioskUI::Manager().AbortSessionToShell();
+    }
+    if (reboot_armed || quit_armed) {
+        ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "%s",
+                           reboot_armed ? "Unsaved progress in the guest is lost. Press again within 3 seconds to reboot."
+                                        : "Unsaved progress in the guest is lost. Press again within 3 seconds to quit.");
     }
 }
 
