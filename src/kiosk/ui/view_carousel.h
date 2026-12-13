@@ -4,6 +4,7 @@
 #include "../kiosk_types.h"
 #include "../ingest/archive_importer.h"
 #include "input_router.h"
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -48,7 +49,8 @@ public:
     // Pure data helpers (also used by unit tests)
     enum class FilePickerTarget {
         IMPORT_ARCHIVE = 0,
-        MEDIA_POOL = 1
+        MEDIA_POOL = 1,
+        HDD_IMAGE = 2 // The wizard's existing hard disk image (.img, .vhd, .ima)
     };
 
     enum class MediaAddStatus {
@@ -77,6 +79,13 @@ public:
     void OpenFilePickerForTest(const std::string& initial_dir, FilePickerTarget target) {
         OpenFilePicker(initial_dir, target);
     }
+    // The wizard's "Browse..." for an existing hard disk image: the picker lists .img / .vhd / .ima
+    // files and on_pick gets the chosen file's path (it is not called on Cancel)
+    void OpenHddImagePicker(const std::string& initial_path, std::function<void(const std::string&)> on_pick);
+    // Draws the picker while OpenHddImagePicker's is open; the wizard calls it every frame
+    void RenderHddImagePickerIfOpen();
+    FilePickerTarget GetFilePickerTarget() const { return m_picker_target; }
+    bool HasPendingHddImagePick() const { return static_cast<bool>(m_picker_on_pick); }
 
     void ResetTransientModals();
     // Picks up finished background imports/scans (KioskLibraryService) and reports them in one
@@ -217,6 +226,8 @@ private:
     std::string m_picker_current_dir;
     std::string m_last_media_picker_dir;
     std::string m_last_import_picker_dir;
+    std::string m_last_hdd_picker_dir;
+    std::function<void(const std::string&)> m_picker_on_pick; // HDD_IMAGE: where the chosen path goes
     int m_picker_selected_idx = -1;
     std::set<std::string> m_picker_multi_selected;
     std::string m_picker_status_msg;

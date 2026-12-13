@@ -49,6 +49,15 @@ bool PickerMatchesImportExt(const std::string& filename) {
     return false;
 }
 
+bool PickerMatchesHddExt(const std::string& filename) {
+    std::string low = ToLowerCopy(filename);
+    if (low.size() >= 4) {
+        std::string ext = low.substr(low.size() - 4);
+        if (ext == ".img" || ext == ".vhd" || ext == ".ima") return true;
+    }
+    return false;
+}
+
 bool PickerMatchesMediaExt(const std::string& filename) {
     std::string low = ToLowerCopy(filename);
     if (low.size() >= 4) {
@@ -179,6 +188,9 @@ int ViewCarousel::AddMultipleMediaFilesToPool(
 bool ViewCarousel::MatchesFilePickerFilter(const std::string& filename, FilePickerTarget target) {
     if (target == FilePickerTarget::MEDIA_POOL) {
         return PickerMatchesMediaExt(filename);
+    }
+    if (target == FilePickerTarget::HDD_IMAGE) {
+        return PickerMatchesHddExt(filename);
     }
     return PickerMatchesImportExt(filename);
 }

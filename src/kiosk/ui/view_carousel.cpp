@@ -119,6 +119,7 @@ void ViewCarousel::ResetTransientModals() {
     m_show_delete_modal = false;
     m_show_import_modal = false;
     m_show_file_picker = false;
+    m_picker_on_pick = nullptr; // The wizard's Browse... target
     m_show_edit_media_modal = false;
     m_show_rename_group_modal = false;
 }

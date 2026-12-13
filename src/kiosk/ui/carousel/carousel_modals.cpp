@@ -7,6 +7,7 @@
 #include "../view_carousel.h"
 #include "../kiosk_ui.h"
 #include "../view_disk_caddy.h"
+#include "../onscreen_keyboard.h"
 #include "../../services/library_service.h"
 #include "../../kiosk_main.h"
 #include "../../kiosk_db.h"
@@ -635,7 +636,7 @@ void ViewCarousel::RenderImportArchiveModal() {
         ImGui::Text("Archive / Folder Path:");
         const float browse_w = 115.0f;
         ImGui::SetNextItemWidth((std::max)(140.0f, ImGui::GetContentRegionAvail().x - browse_w - 8.0f));
-        ImGui::InputTextWithHint("##ImportSourcePath", "e.g. setup_game.exe or steam_game.zip", m_import_path_buf, sizeof(m_import_path_buf));
+        KioskInputTextWithHint("##ImportSourcePath", "e.g. setup_game.exe or steam_game.zip", m_import_path_buf, sizeof(m_import_path_buf));
         ImGui::SameLine();
         if (ImGui::Button("Browse...##ImportBrowse", ImVec2(browse_w, 0.0f))) {
             OpenFilePicker(m_import_path_buf, FilePickerTarget::IMPORT_ARCHIVE);

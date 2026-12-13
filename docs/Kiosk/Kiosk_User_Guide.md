@@ -88,6 +88,8 @@ The countdown screen shows these as a legend; it has no buttons.
 
 The mouse works everywhere. The header has the tabs and **Quick DOS** (boot plain DOSBox-X); the footer ends with **Exit to Desktop** (**Restart Kiosk** on the appliance), which asks first.
 
+**Text fields with a controller:** press `A` on a text field to open the on-screen keyboard. Move with the D-pad and press `A` on a key. `X` is Backspace, `Y` is Space and **Shift** switches letter case. **Done** (or `Start`) puts the text in the field. **Cancel** (or `B`) leaves the field as it was. With a keyboard or mouse, type into the field as usual. In the wizard, **Use Existing HDD Image** has **Browse...** to pick the image (`.img`, `.vhd`, `.ima`) without typing its path.
+
 ### Live emulation (`STATE_EMULATION_RUNNING`)
 
 | Input | Action |

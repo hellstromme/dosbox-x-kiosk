@@ -7,6 +7,7 @@
 #include "../view_carousel.h"
 #include "../kiosk_ui.h"
 #include "../view_disk_caddy.h"
+#include "../onscreen_keyboard.h"
 #include "../../services/library_service.h"
 #include "../../kiosk_main.h"
 #include "../../kiosk_db.h"
@@ -262,7 +263,7 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
     ImGui::Text("Filter:");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(260.0f);
-    if (ImGui::InputTextWithHint("##CarouselSearch", "Search titles or developers...", m_search_buf, sizeof(m_search_buf))) {
+    if (KioskInputTextWithHint("##CarouselSearch", "Search titles or developers...", m_search_buf, sizeof(m_search_buf))) {
         // A new filter starts at its first match, on both tabs (they share it); re-filter now so
         // this frame resolves the selection against the new list
         const std::string typed = m_search_buf;
