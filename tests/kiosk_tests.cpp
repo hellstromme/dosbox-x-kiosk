@@ -6218,6 +6218,28 @@ TEST(KioskSettingsTest, ThemePreviewLastsOnlyWhileOnSettings) {
         EXPECT_EQ("crt_green", ui.GetThemePalette().name) << "the unsaved choice is still there";
     }
 
+    // Leaving through the tab bar: SetActiveTab runs inside the buttons' PushStyleColor scope, and
+    // the theme change must survive its pop
+    ui.NewFrame();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+    ui.SetActiveTab(KioskHubTab::GAMES);
+    ImGui::PopStyleColor(2);
+    ui.RenderInteractiveShell();
+    ui.RenderFrame();
+    RenderShellFrames(ui, 1);
+    EXPECT_EQ("crt_amber", ui.GetThemePalette().name);
+    const ImVec4 text = ImGui::GetStyle().Colors[ImGuiCol_Text];
+    const ImVec4 amber_text = ui.GetThemePalette().text_primary;
+    EXPECT_TRUE(text.x == amber_text.x && text.y == amber_text.y && text.z == amber_text.z)
+        << "text colour is the saved theme's, not the preview's";
+    const ImVec4 button = ImGui::GetStyle().Colors[ImGuiCol_Button];
+    const ImVec4 amber_button = ui.GetThemePalette().accent_dim;
+    EXPECT_TRUE(button.x == amber_button.x && button.y == amber_button.y && button.z == amber_button.z);
+    ui.SetActiveTab(KioskHubTab::SETTINGS);
+    RenderShellFrames(ui, 1);
+    ASSERT_EQ("crt_green", ui.GetThemePalette().name);
+
     // A catalog reload while previewing (a USB scan) keeps the preview
     ui.InvalidateCatalogCache();
     RenderShellFrames(ui, 1);

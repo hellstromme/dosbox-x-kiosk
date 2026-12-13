@@ -146,7 +146,9 @@ private:
     void ApplyUiScale(const ImVec2& window_size, const ImVec2& framebuffer_scale);
     void RenderSettingsTab();
     void LoadSettingsDraft();
-    // Applies the draft's theme on Settings, the saved one elsewhere, when it is not showing
+    // Applies the draft's theme on Settings, the saved one elsewhere, when it is not showing.
+    // Only at a frame's start (EnsureCatalogCacheLoaded), outside any PushStyleColor scope whose
+    // pop would put the old colours back.
     void SyncThemeWithSettings();
     void RenderToastOverlay(float delta_sec);
     void ShowToastInternal(const std::string& message, float duration_sec, // Keeps a held toast

@@ -486,7 +486,8 @@ void KioskUI::EnsureCatalogCacheLoaded() {
 void KioskUI::SetActiveTab(KioskHubTab tab) {
     m_active_tab = tab;
     ViewCarousel::GetInstance().ResetTransientModals();
-    if (m_context_initialized) SyncThemeWithSettings(); // This frame already, not the next
+    // The theme follows at the next frame's start (EnsureCatalogCacheLoaded): applied here, inside
+    // the tab bar's PushStyleColor scope, the pop would restore the old theme's colours
 }
 
 void KioskUI::ShowToast(const std::string& message, float duration_sec) {
@@ -824,8 +825,7 @@ bool KioskUI::SaveSettingsDraft() {
 }
 
 void KioskUI::RenderSettingsTab() {
-    if (!m_settings_draft_loaded) LoadSettingsDraft();
-    SyncThemeWithSettings(); // The draft's theme from the first frame on Settings
+    if (!m_settings_draft_loaded) LoadSettingsDraft(); // Its theme shows from the next frame
 
     ImGui::Text("Global Kiosk Appliance Settings");
     ImGui::Separator();
@@ -912,8 +912,7 @@ void KioskUI::RenderSettingsTab() {
     int theme_idx = KioskSettingsIndexOf(kSettingsThemeCodes, 3, m_settings_draft.theme_name);
     ImGui::SetNextItemWidth(240.0f);
     if (ImGui::Combo("CRT Interface Theme", &theme_idx, kSettingsThemeLabels, 3)) {
-        m_settings_draft.theme_name = kSettingsThemeCodes[theme_idx];
-        SyncThemeWithSettings(); // Preview it now
+        m_settings_draft.theme_name = kSettingsThemeCodes[theme_idx]; // Previewed from the next frame
     }
 
     // Runtime overlay hotkey: a held key and a letter, or a function key alone. The draft always
