@@ -1,6 +1,8 @@
 AM_CPPFLAGS = -I$(top_srcdir)/include -I$(top_srcdir)/src/kiosk -I$(top_srcdir)/src/libs/sqlite3 -I$(top_srcdir)/src/libs/imgui -I$(top_srcdir)/src/libs/imgui/backends -I$(top_srcdir)/src/libs/stb
 
 noinst_LIBRARIES = libkiosk.a
+# ui/font_open_sans.h embeds Open Sans: ship its licence and generator with the sources
+EXTRA_DIST = ../../contrib/fonts/OpenSans-OFL.txt ../../contrib/kiosk/tools/embed_font.py
 libkiosk_a_SOURCES = kiosk_main.cpp kiosk_main.h kiosk_types.h kiosk_frontend.h kiosk_context.h \
                      kiosk_core.cpp kiosk_core.h \
                      kiosk_db.cpp kiosk_db.h \

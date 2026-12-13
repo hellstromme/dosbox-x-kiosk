@@ -355,17 +355,29 @@ void KioskUI::NewFrame() {
     ImGuiIO& io = ImGui::GetIO();
     if (m_backend_initialized && m_window) {
         ImGui_ImplOpenGL3_NewFrame();
+        const float previous_scale = m_ui_scale;
         ImGui_ImplSDL2_NewFrame(); // Sets DisplaySize (window pixels) and the framebuffer scale
         ApplyUiScale(io.DisplaySize, io.DisplayFramebufferScale);
-        // Without mouse focus (just after a window or fullscreen change, before the first motion
-        // event) the backend queues the global mouse position in window pixels; queue it again in
-        // logical pixels so it wins
-        if (m_ui_scale != 1.0f && SDL_GetMouseFocus() == nullptr && !SDL_GetRelativeMouseMode()) {
-            int mouse_x = 0, mouse_y = 0, win_x = 0, win_y = 0;
-            SDL_GetGlobalMouseState(&mouse_x, &mouse_y);
-            SDL_GetWindowPosition(m_window, &win_x, &win_y);
-            io.AddMousePosEvent(static_cast<float>(mouse_x - win_x) / m_ui_scale,
-                                static_cast<float>(mouse_y - win_y) / m_ui_scale);
+        if (!SDL_GetRelativeMouseMode()) {
+            SDL_Window* const mouse_focus = SDL_GetMouseFocus();
+            int mouse_x = 0, mouse_y = 0;
+            if (mouse_focus == nullptr && m_ui_scale != 1.0f) {
+                // Without mouse focus (just after a window or fullscreen change, before the first
+                // motion event) the backend queues the global mouse position in window pixels;
+                // queue it again in logical pixels so it wins
+                int win_x = 0, win_y = 0;
+                SDL_GetGlobalMouseState(&mouse_x, &mouse_y);
+                SDL_GetWindowPosition(m_window, &win_x, &win_y);
+                io.AddMousePosEvent(static_cast<float>(mouse_x - win_x) / m_ui_scale,
+                                    static_cast<float>(mouse_y - win_y) / m_ui_scale);
+            } else if (mouse_focus == m_window && m_ui_scale != previous_scale) {
+                // The scale changed under a still pointer (the window was resized): its stored
+                // position, and any motion queued before this frame, used the old scale. Queued
+                // last, so a click queued earlier still lands where it was made.
+                SDL_GetMouseState(&mouse_x, &mouse_y);
+                io.AddMousePosEvent(static_cast<float>(mouse_x) / m_ui_scale,
+                                    static_cast<float>(mouse_y) / m_ui_scale);
+            }
         }
     } else {
         // Headless fallback (unit tests without SDL2/OpenGL backend)
