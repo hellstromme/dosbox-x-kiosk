@@ -89,6 +89,16 @@ public:
     bool HandlePreBootInputEvent(const SDL_Event& event);
     static bool IsIntentionalUserInput(const SDL_Event& event);
     bool IsOverlayHotkeyEvent(const SDL_Event& event, const uint8_t* kb_state) const;
+    // kiosk_config.overlay_hotkey specs, case-insensitive: a function key alone ("F1".."F10"; F11
+    // and F12 start the built-in chords, so alone they would open the overlay and the chord's
+    // second key close it), or F10/F11/F12/Ctrl/Alt held with a letter ("F12+D", "Ctrl+X").
+    // On success out_mod_scancode is
+    // the held key's scancode (SDL_SCANCODE_UNKNOWN for a function key alone) and out_key_sym the
+    // pressed key's keycode; anything else is rejected and the outputs are left alone.
+    static bool ParseOverlayHotkey(const std::string& spec, int& out_mod_scancode, int& out_key_sym);
+    // The spec in its display form ("F12+D", "Ctrl+X", "F5"), or "" when ParseOverlayHotkey rejects it
+    static std::string NormalizeOverlayHotkey(const std::string& spec);
+    static const char* const kDefaultOverlayHotkey; // "F12+D": always works, and used for a bad spec
 
     // Default Boot Target Resolution & Launch Requests
     LaunchContext ResolveDefaultBootContext() const;

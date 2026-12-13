@@ -151,7 +151,13 @@ const KioskContext& KioskUI::Core() {
 
 bool KioskUI::SaveConfig(const KioskConfigRecord& cfg) {
     KioskManager& mgr = GetManager();
-    if (!mgr.GetContext().db.UpdateConfig(cfg)) return false;
+    KioskConfigRecord stored = cfg;
+    stored.overlay_hotkey = KioskManager::NormalizeOverlayHotkey(cfg.overlay_hotkey);
+    if (stored.overlay_hotkey.empty()) {
+        if (cfg.overlay_hotkey != m_cached_config.overlay_hotkey) return false;
+        stored.overlay_hotkey = cfg.overlay_hotkey; // Unchanged: Settings offers the repair
+    }
+    if (!mgr.GetContext().db.UpdateConfig(stored)) return false;
     mgr.ReloadConfig();
     InvalidateCatalogCache();
     return true;
@@ -448,7 +454,10 @@ void KioskUI::EnsureCatalogCacheLoaded() {
         m_settings_draft_loaded = false; // Persisted settings changed underneath the draft
         m_loaded_config_generation = config_gen;
     }
-    if (m_loaded_generation == target_gen) return;
+    if (m_loaded_generation == target_gen) {
+        SyncThemeWithSettings();
+        return;
+    }
 
     if (db.IsOpen()) {
         if (!db.GetConfig(m_cached_config)) {
@@ -466,9 +475,7 @@ void KioskUI::EnsureCatalogCacheLoaded() {
         m_cached_media.clear();
     }
 
-    if (m_cached_config.theme_name != m_theme.name && !m_cached_config.theme_name.empty()) {
-        ApplyTheme(m_cached_config.theme_name);
-    }
+    SyncThemeWithSettings();
 
     m_loaded_generation = target_gen;
     // Re-find each carousel selection in the new lists now, so a selection whose item is gone
@@ -479,6 +486,8 @@ void KioskUI::EnsureCatalogCacheLoaded() {
 void KioskUI::SetActiveTab(KioskHubTab tab) {
     m_active_tab = tab;
     ViewCarousel::GetInstance().ResetTransientModals();
+    // The theme follows at the next frame's start (EnsureCatalogCacheLoaded): applied here, inside
+    // the tab bar's PushStyleColor scope, the pop would restore the old theme's colours
 }
 
 void KioskUI::ShowToast(const std::string& message, float duration_sec) {
@@ -729,30 +738,108 @@ void KioskUI::ProcessPendingInputActions() {
     }
 }
 
-void KioskUI::RenderSettingsTab() {
-    if (!m_settings_draft_loaded) {
-        m_settings_draft = m_cached_config;
-        std::snprintf(m_settings_hotkey_buf, sizeof(m_settings_hotkey_buf), "%s", m_settings_draft.overlay_hotkey.c_str());
-        m_settings_draft_loaded = true;
+void KioskUI::LoadSettingsDraft() {
+    m_settings_draft = m_cached_config;
+    m_settings_draft.boot_timeout_sec =
+        (std::max)(0, (std::min)(m_settings_draft.boot_timeout_sec, KioskDatabase::kMaxBootTimeoutSec));
+    // A stored spec the parser rejects is running as F12+D: show that (as an unsaved change)
+    const std::string hotkey = KioskManager::NormalizeOverlayHotkey(m_settings_draft.overlay_hotkey);
+    m_settings_draft.overlay_hotkey = hotkey.empty() ? KioskManager::kDefaultOverlayHotkey : hotkey;
+    m_settings_draft_loaded = true;
+}
+
+bool KioskUI::HasUnsavedSettings() const {
+    if (!m_settings_draft_loaded) return false;
+    const KioskConfigRecord& d = m_settings_draft;
+    const KioskConfigRecord& c = m_cached_config;
+    return d.boot_timeout_sec != c.boot_timeout_sec || d.default_boot_action != c.default_boot_action ||
+           d.default_target_uuid != c.default_target_uuid ||
+           d.overlay_hotkey != KioskManager::NormalizeOverlayHotkey(c.overlay_hotkey) ||
+           d.default_caddy_view != c.default_caddy_view || d.auto_mount_usb_docs != c.auto_mount_usb_docs ||
+           d.theme_name != c.theme_name;
+}
+
+void KioskUI::SyncThemeWithSettings() {
+    // Only while the hub shows Settings: the countdown and the runtime overlay show the saved theme
+    const bool previewing = m_active_tab == KioskHubTab::SETTINGS && m_settings_draft_loaded &&
+                            GetManager().GetState() == KioskState::STATE_SHELL_INTERACTIVE;
+    std::string wanted = previewing ? m_settings_draft.theme_name : m_cached_config.theme_name;
+    if (wanted.empty()) return;
+    // ApplyTheme shows an unknown name as amber and records it so; compare like with like
+    if (wanted != "crt_green" && wanted != "classic_blue") wanted = "crt_amber";
+    if (wanted != m_theme.name) ApplyTheme(wanted);
+}
+
+namespace {
+// Settings choices: the stored codes are the source of truth; the labels sit beside them
+const char* const kSettingsBootActionCodes[4] = {"DEFAULT_DOSBOX", "LAST_PLAYED", "SPECIFIC_MACHINE", "SPECIFIC_ITEM"};
+const char* const kSettingsBootActionLabels[4] = {"Default DOSBox-X", "Last played",
+                                                   "A specific machine", "A specific game or application"};
+const char* const kSettingsCaddyViewCodes[2] = {"SKEUOMORPHIC", "LIST"};
+const char* const kSettingsCaddyViewLabels[2] = {"Disk shelf", "List"};
+const char* const kSettingsThemeCodes[3] = {"crt_amber", "crt_green", "classic_blue"};
+const char* const kSettingsThemeLabels[3] = {"Amber CRT", "Green CRT", "Classic blue"};
+// The overlay hotkey: a held key and a letter, or a function key alone ("" hold)
+const char* const kSettingsHotkeyHoldCodes[6] = {"F12", "F11", "F10", "Ctrl", "Alt", ""};
+const char* const kSettingsHotkeyHoldLabels[6] = {"Hold F12 +", "Hold F11 +", "Hold F10 +",
+                                                   "Hold Ctrl +", "Hold Alt +", "A function key alone"};
+
+int KioskSettingsIndexOf(const char* const* codes, int count, const std::string& value) {
+    for (int i = 0; i < count; ++i) {
+        if (value == codes[i]) return i;
     }
+    return 0;
+}
+} // namespace
+
+bool KioskUI::SaveSettingsDraft() {
+    if (KioskManager::NormalizeOverlayHotkey(m_settings_draft.overlay_hotkey).empty()) {
+        ShowToast("Choose a supported overlay hotkey before saving.");
+        return false;
+    }
+    if (m_settings_draft.default_boot_action == "SPECIFIC_MACHINE") {
+        bool target_valid = false;
+        for (size_t i = 0; i < m_cached_machines.size(); ++i) {
+            if (m_cached_machines[i].id == m_settings_draft.default_target_uuid) target_valid = true;
+        }
+        if (!target_valid) {
+            ShowToast("Please select a valid Target Machine before saving.");
+            return false;
+        }
+    } else if (m_settings_draft.default_boot_action == "SPECIFIC_ITEM") {
+        bool target_valid = false;
+        for (size_t i = 0; i < m_cached_items.size(); ++i) {
+            if (m_cached_items[i].id == m_settings_draft.default_target_uuid) target_valid = true;
+        }
+        if (!target_valid) {
+            ShowToast("Please select a valid Target Catalog Item before saving.");
+            return false;
+        }
+    }
+    if (!SaveConfig(m_settings_draft)) {
+        ShowToast("Failed to save Kiosk settings.");
+        return false;
+    }
+    ShowToast("Kiosk settings saved.");
+    return true;
+}
+
+void KioskUI::RenderSettingsTab() {
+    if (!m_settings_draft_loaded) LoadSettingsDraft(); // Its theme shows from the next frame
 
     ImGui::Text("Global Kiosk Appliance Settings");
     ImGui::Separator();
     ImGui::Spacing();
 
     ImGui::SetNextItemWidth(200.0f);
-    ImGui::SliderInt("Auto-Boot Watchdog Timeout (seconds)", &m_settings_draft.boot_timeout_sec, 0, 120, "%d s");
+    // AlwaysClamp: a Ctrl+click typed value stays in range too
+    ImGui::SliderInt("Auto-Boot Watchdog Timeout (seconds)", &m_settings_draft.boot_timeout_sec, 0,
+                     KioskDatabase::kMaxBootTimeoutSec, "%d s", ImGuiSliderFlags_AlwaysClamp);
 
-    static const char* kBootActions[4] = {
-        "DEFAULT_DOSBOX", "LAST_PLAYED", "SPECIFIC_MACHINE", "SPECIFIC_ITEM"
-    };
-    int boot_idx = 0;
-    for (int i = 0; i < 4; ++i) {
-        if (m_settings_draft.default_boot_action == kBootActions[i]) boot_idx = i;
-    }
-    ImGui::SetNextItemWidth(240.0f);
-    if (ImGui::Combo("Default Auto-Boot Action", &boot_idx, kBootActions, 4)) {
-        m_settings_draft.default_boot_action = kBootActions[boot_idx];
+    int boot_idx = KioskSettingsIndexOf(kSettingsBootActionCodes, 4, m_settings_draft.default_boot_action);
+    ImGui::SetNextItemWidth(280.0f);
+    if (ImGui::Combo("Default Auto-Boot Action", &boot_idx, kSettingsBootActionLabels, 4)) {
+        m_settings_draft.default_boot_action = kSettingsBootActionCodes[boot_idx];
         if (m_settings_draft.default_boot_action == "SPECIFIC_MACHINE") {
             bool valid = false;
             for (size_t i = 0; i < m_cached_machines.size(); ++i) {
@@ -816,27 +903,71 @@ void KioskUI::RenderSettingsTab() {
         }
     }
 
-    static const char* kCaddyViews[2] = {"SKEUOMORPHIC", "LIST"};
-    int caddy_idx = (m_settings_draft.default_caddy_view == "LIST") ? 1 : 0;
+    int caddy_idx = KioskSettingsIndexOf(kSettingsCaddyViewCodes, 2, m_settings_draft.default_caddy_view);
     ImGui::SetNextItemWidth(240.0f);
-    if (ImGui::Combo("Default Disk Caddy View", &caddy_idx, kCaddyViews, 2)) {
-        m_settings_draft.default_caddy_view = kCaddyViews[caddy_idx];
+    if (ImGui::Combo("Default Disk Caddy View", &caddy_idx, kSettingsCaddyViewLabels, 2)) {
+        m_settings_draft.default_caddy_view = kSettingsCaddyViewCodes[caddy_idx];
     }
 
-    static const char* kThemes[3] = {"crt_amber", "crt_green", "classic_blue"};
-    int theme_idx = 0;
-    for (int i = 0; i < 3; ++i) {
-        if (m_settings_draft.theme_name == kThemes[i]) theme_idx = i;
-    }
+    int theme_idx = KioskSettingsIndexOf(kSettingsThemeCodes, 3, m_settings_draft.theme_name);
     ImGui::SetNextItemWidth(240.0f);
-    if (ImGui::Combo("CRT Interface Theme", &theme_idx, kThemes, 3)) {
-        m_settings_draft.theme_name = kThemes[theme_idx];
-        ApplyTheme(m_settings_draft.theme_name);
+    if (ImGui::Combo("CRT Interface Theme", &theme_idx, kSettingsThemeLabels, 3)) {
+        m_settings_draft.theme_name = kSettingsThemeCodes[theme_idx]; // Previewed from the next frame
     }
 
-    ImGui::SetNextItemWidth(180.0f);
-    if (ImGui::InputText("Runtime Overlay Hotkey", m_settings_hotkey_buf, sizeof(m_settings_hotkey_buf))) {
-        m_settings_draft.overlay_hotkey = m_settings_hotkey_buf;
+    // Runtime overlay hotkey: a held key and a letter, or a function key alone. The draft always
+    // holds a spec KioskManager::ParseOverlayHotkey accepts (LoadSettingsDraft normalizes it).
+    {
+        const std::string& spec = m_settings_draft.overlay_hotkey;
+        const size_t plus = spec.find('+');
+        const std::string hold = plus == std::string::npos ? std::string() : spec.substr(0, plus);
+        const std::string key = plus == std::string::npos ? spec : spec.substr(plus + 1);
+        int hold_idx = 5;
+        for (int i = 0; i < 5; ++i) {
+            if (hold == kSettingsHotkeyHoldCodes[i]) hold_idx = i;
+        }
+        ImGui::SetNextItemWidth(200.0f);
+        if (ImGui::Combo("##OverlayHotkeyHold", &hold_idx, kSettingsHotkeyHoldLabels, 6)) {
+            if (hold_idx == 5) {
+                m_settings_draft.overlay_hotkey = plus == std::string::npos ? spec : std::string("F10");
+            } else {
+                const std::string letter = plus == std::string::npos ? std::string("D") : key;
+                m_settings_draft.overlay_hotkey = std::string(kSettingsHotkeyHoldCodes[hold_idx]) + "+" + letter;
+            }
+        }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(80.0f);
+        const std::string cur_key = m_settings_draft.overlay_hotkey.find('+') == std::string::npos
+            ? m_settings_draft.overlay_hotkey
+            : m_settings_draft.overlay_hotkey.substr(m_settings_draft.overlay_hotkey.find('+') + 1);
+        if (ImGui::BeginCombo("Runtime Overlay Hotkey", cur_key.c_str())) {
+            const bool function_key_alone = hold_idx == 5;
+            const int count = function_key_alone ? 10 : 26; // F1..F10: F11, F12 start built-in chords
+            for (int i = 0; i < count; ++i) {
+                char name[4] = {0};
+                if (function_key_alone) {
+                    std::snprintf(name, sizeof(name), "F%d", i + 1);
+                } else {
+                    name[0] = static_cast<char>('A' + i);
+                }
+                if (ImGui::Selectable(name, cur_key == name)) {
+                    m_settings_draft.overlay_hotkey =
+                        function_key_alone ? std::string(name)
+                                           : std::string(kSettingsHotkeyHoldCodes[hold_idx]) + "+" + name;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (KioskManager::NormalizeOverlayHotkey(m_cached_config.overlay_hotkey).empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
+            ImGui::TextWrapped("The saved hotkey \"%s\" is not supported, so %s opens the overlay. Save to replace it.",
+                               m_cached_config.overlay_hotkey.c_str(), KioskManager::kDefaultOverlayHotkey);
+            ImGui::PopStyleColor();
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
+        ImGui::TextWrapped("F12+D, F11+O and the controller's Guide button always open it too. "
+                           "The key press that opens it does not reach the game.");
+        ImGui::PopStyleColor();
     }
 
     ImGui::Checkbox("Auto-mount removable USB DOCUMENTS folder as Drive E:", &m_settings_draft.auto_mount_usb_docs);
@@ -854,32 +985,18 @@ void KioskUI::RenderSettingsTab() {
     ImGui::Spacing();
 
     if (ImGui::Button("Save Settings", ImVec2(150.0f, 36.0f))) {
-        bool target_valid = true;
-        if (m_settings_draft.default_boot_action == "SPECIFIC_MACHINE") {
-            target_valid = false;
-            for (size_t i = 0; i < m_cached_machines.size(); ++i) {
-                if (m_cached_machines[i].id == m_settings_draft.default_target_uuid) target_valid = true;
-            }
-            if (!target_valid) ShowToast("Please select a valid Target Machine before saving.");
-        } else if (m_settings_draft.default_boot_action == "SPECIFIC_ITEM") {
-            target_valid = false;
-            for (size_t i = 0; i < m_cached_items.size(); ++i) {
-                if (m_cached_items[i].id == m_settings_draft.default_target_uuid) target_valid = true;
-            }
-            if (!target_valid) ShowToast("Please select a valid Target Catalog Item before saving.");
-        }
-
-        if (target_valid) {
-            if (SaveConfig(m_settings_draft)) {
-                ShowToast("Kiosk settings saved.");
-            } else {
-                ShowToast("Failed to save Kiosk settings.");
-            }
-        }
+        SaveSettingsDraft();
     }
     ImGui::SameLine();
     if (ImGui::Button(ExitWording().action, ImVec2(190.0f, 36.0f))) {
         AskToExitKiosk();
+    }
+    if (HasUnsavedSettings()) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, m_theme.accent);
+        ImGui::TextUnformatted("Unsaved changes");
+        ImGui::PopStyleColor();
     }
 }
 
@@ -1005,11 +1122,15 @@ void KioskUI::RenderInteractiveShell() {
 
         // --- 3. Bottom Control Hint Footer (adapts to narrow 640x480 viewports) ---
         ImGui::Separator();
-        const char* hint_text = (vp_size.x >= 960.0f)
-            ? "Arrows/D-Pad: Browse  |  Q/E or LB/RB: Tabs  |  Enter/A: Launch  |  M/Start: Actions  |  C/X: Caddy  |  F12+D: Disks"
-            : "Arrows/D-Pad: Browse | Enter/A: Launch | M/Start: Actions | F12+D: Disks";
+        // The disk overlay's hotkey as configured (a spec the parser rejects runs as F12+D)
+        std::string overlay_key = KioskManager::NormalizeOverlayHotkey(m_cached_config.overlay_hotkey);
+        if (overlay_key.empty()) overlay_key = KioskManager::kDefaultOverlayHotkey;
+        const std::string hint_text = (vp_size.x >= 960.0f)
+            ? "Arrows/D-Pad: Browse  |  Q/E or LB/RB: Tabs  |  Enter/A: Launch  |  M/Start: Actions  |  C/X: Caddy  |  " +
+                  overlay_key + ": Disks"
+            : "Arrows/D-Pad: Browse | Enter/A: Launch | M/Start: Actions | " + overlay_key + ": Disks";
         ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
-        ImGui::TextUnformatted(hint_text);
+        ImGui::TextUnformatted(hint_text.c_str());
         ImGui::PopStyleColor();
         const float exit_btn_w = ImGui::CalcTextSize(ExitWording().action).x + ImGui::GetStyle().FramePadding.x * 2.0f;
         if (ImGui::GetItemRectMax().x + 12.0f + exit_btn_w <= win_right) {

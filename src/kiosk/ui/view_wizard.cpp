@@ -767,7 +767,8 @@ void ViewWizard::RenderStep3OsStorage() {
             ImGui::Text("Capacity:");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(220.0f);
-            if (ImGui::SliderInt("##WizHddSize", &m_hdd_size_mb, 10, 4096, "%d MB")) {
+            // AlwaysClamp: a Ctrl+click typed value stays in range too
+            if (ImGui::SliderInt("##WizHddSize", &m_hdd_size_mb, 10, 4096, "%d MB", ImGuiSliderFlags_AlwaysClamp)) {
                 m_draft.primary_hdd_chs = ComputeHddChsGeometry(m_hdd_size_mb);
             }
             ImGui::SameLine();

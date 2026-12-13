@@ -536,40 +536,83 @@ bool KioskManager::HandlePreBootInputEvent(const SDL_Event& event) {
     return false;
 }
 
-void KioskManager::UpdateParsedOverlayHotkeyLocked() {
-    int mod_sc = SDL_SCANCODE_F12;
-    int key_sym = SDLK_d;
+const char* const KioskManager::kDefaultOverlayHotkey = "F12+D";
 
-    const std::string& spec = m_config.overlay_hotkey;
-    if (!spec.empty()) {
-        std::string upper = spec;
-        for (size_t i = 0; i < upper.size(); ++i) {
-            if (upper[i] >= 'a' && upper[i] <= 'z') {
-                upper[i] = static_cast<char>(upper[i] - 'a' + 'A');
-            }
-        }
-        size_t plus = upper.find('+');
-        if (plus != std::string::npos) {
-            std::string mod_str = upper.substr(0, plus);
-            std::string key_str = upper.substr(plus + 1);
-            if (mod_str == "F12") mod_sc = SDL_SCANCODE_F12;
-            else if (mod_str == "F11") mod_sc = SDL_SCANCODE_F11;
-            else if (mod_str == "F10") mod_sc = SDL_SCANCODE_F10;
-            else if (mod_str == "CTRL") mod_sc = SDL_SCANCODE_LCTRL;
-            else if (mod_str == "ALT") mod_sc = SDL_SCANCODE_LALT;
+namespace {
+// "F1".."F10" (upper case, no leading zero) -> 1..10; 0 for anything else. F11 and F12 alone are
+// refused: each is the first key of a built-in chord (F11+O, F12+D), which would then toggle the
+// overlay twice.
+int KioskFunctionKeyNumber(const std::string& upper) {
+    if (upper.size() < 2 || upper.size() > 3 || upper[0] != 'F' || upper[1] == '0') return 0;
+    int n = 0;
+    for (size_t i = 1; i < upper.size(); ++i) {
+        if (upper[i] < '0' || upper[i] > '9') return 0;
+        n = n * 10 + (upper[i] - '0');
+    }
+    return (n >= 1 && n <= 10) ? n : 0;
+}
 
-            if (key_str.size() == 1 && key_str[0] >= 'A' && key_str[0] <= 'Z') {
-                key_sym = static_cast<int>(SDLK_a + (key_str[0] - 'A'));
-            }
-        } else if (upper.size() >= 2 && upper[0] == 'F') {
-            int fnum = std::atoi(upper.c_str() + 1);
-            if (fnum >= 1 && fnum <= 12) {
-                mod_sc = SDL_SCANCODE_UNKNOWN;
-                key_sym = static_cast<int>(SDLK_F1 + (fnum - 1));
-            }
+struct KioskHotkeyHold {
+    const char* upper;   // As matched
+    const char* display; // As stored and shown
+    int scancode;
+};
+const KioskHotkeyHold kKioskHotkeyHolds[] = {
+    {"F12", "F12", SDL_SCANCODE_F12}, {"F11", "F11", SDL_SCANCODE_F11}, {"F10", "F10", SDL_SCANCODE_F10},
+    {"CTRL", "Ctrl", SDL_SCANCODE_LCTRL}, {"ALT", "Alt", SDL_SCANCODE_LALT},
+};
+
+// Parses spec; on success fills the outputs and the display form
+bool KioskParseHotkeySpec(const std::string& spec, int& out_mod, int& out_key, std::string& out_display) {
+    std::string upper = spec;
+    for (size_t i = 0; i < upper.size(); ++i) {
+        if (upper[i] >= 'a' && upper[i] <= 'z') upper[i] = static_cast<char>(upper[i] - 'a' + 'A');
+    }
+    const size_t plus = upper.find('+');
+    if (plus == std::string::npos) {
+        const int fnum = KioskFunctionKeyNumber(upper);
+        if (fnum == 0) return false;
+        out_mod = SDL_SCANCODE_UNKNOWN;
+        out_key = static_cast<int>(SDLK_F1 + (fnum - 1));
+        out_display = upper;
+        return true;
+    }
+    const std::string hold = upper.substr(0, plus);
+    const std::string key = upper.substr(plus + 1);
+    if (key.size() != 1 || key[0] < 'A' || key[0] > 'Z') return false;
+    for (size_t i = 0; i < sizeof(kKioskHotkeyHolds) / sizeof(kKioskHotkeyHolds[0]); ++i) {
+        if (hold == kKioskHotkeyHolds[i].upper) {
+            out_mod = kKioskHotkeyHolds[i].scancode;
+            out_key = static_cast<int>(SDLK_a + (key[0] - 'A'));
+            out_display = std::string(kKioskHotkeyHolds[i].display) + "+" + key;
+            return true;
         }
     }
+    return false;
+}
+} // namespace
 
+bool KioskManager::ParseOverlayHotkey(const std::string& spec, int& out_mod_scancode, int& out_key_sym) {
+    int mod = 0, key = 0;
+    std::string display;
+    if (!KioskParseHotkeySpec(spec, mod, key, display)) return false;
+    out_mod_scancode = mod;
+    out_key_sym = key;
+    return true;
+}
+
+std::string KioskManager::NormalizeOverlayHotkey(const std::string& spec) {
+    int mod = 0, key = 0;
+    std::string display;
+    return KioskParseHotkeySpec(spec, mod, key, display) ? display : std::string();
+}
+
+void KioskManager::UpdateParsedOverlayHotkeyLocked() {
+    // A spec the parser rejects (hand-edited database) falls back to the built-in F12+D, which
+    // works anyway; Settings shows that and cannot save such a spec
+    int mod_sc = SDL_SCANCODE_F12;
+    int key_sym = SDLK_d;
+    ParseOverlayHotkey(m_config.overlay_hotkey, mod_sc, key_sym);
     m_overlay_mod_scancode.store(mod_sc);
     m_overlay_key_sym.store(key_sym);
 }

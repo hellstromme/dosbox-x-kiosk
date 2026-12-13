@@ -6078,6 +6078,184 @@ TEST(KioskReadabilityTest, UiStringsUseOnlyCharactersTheFontHas) {
     if (!ui_was_initialized) ui.Shutdown();
 }
 
+// Kiosk UI remediation Part F (F12): the overlay hotkey is one of the documented specs
+TEST(KioskSettingsTest, OverlayHotkeyParserAcceptsOnlyTheSupportedSpecs) {
+    struct Accepted {
+        const char* spec;
+        const char* display;
+        int mod;
+        int key;
+    };
+    const Accepted accepted[] = {
+        {"F12+D", "F12+D", SDL_SCANCODE_F12, SDLK_d},   {"f11+o", "F11+O", SDL_SCANCODE_F11, SDLK_o},
+        {"F10+A", "F10+A", SDL_SCANCODE_F10, SDLK_a},   {"ctrl+x", "Ctrl+X", SDL_SCANCODE_LCTRL, SDLK_x},
+        {"ALT+Z", "Alt+Z", SDL_SCANCODE_LALT, SDLK_z},  {"F1", "F1", SDL_SCANCODE_UNKNOWN, SDLK_F1},
+        {"f10", "F10", SDL_SCANCODE_UNKNOWN, SDLK_F10}, {"F9", "F9", SDL_SCANCODE_UNKNOWN, SDLK_F9},
+    };
+    for (size_t i = 0; i < sizeof(accepted) / sizeof(accepted[0]); ++i) {
+        int mod = -1, key = -1;
+        EXPECT_TRUE(KioskManager::ParseOverlayHotkey(accepted[i].spec, mod, key)) << accepted[i].spec;
+        EXPECT_EQ(accepted[i].mod, mod) << accepted[i].spec;
+        EXPECT_EQ(accepted[i].key, key) << accepted[i].spec;
+        EXPECT_EQ(std::string(accepted[i].display), KioskManager::NormalizeOverlayHotkey(accepted[i].spec));
+    }
+    const char* rejected[] = {"",       "F0",     "F13",     "F01",   "F1X",      "F",     "F12+",   "+D",
+                              "F12+DD", "F12+1",  "Shift+A", "Ctrl+F1", "F12+D+E", " F5",   "F5 ",    "F9+D",
+                              "Ctrl",   "D",      "Ctrl+-",
+                              // Alone, these would open the overlay on the first key of F11+O / F12+D
+                              "F11",    "F12"};
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(rejected[0]); ++i) {
+        int mod = -1, key = -1;
+        EXPECT_FALSE(KioskManager::ParseOverlayHotkey(rejected[i], mod, key)) << "'" << rejected[i] << "'";
+        EXPECT_EQ(-1, mod) << "outputs untouched for '" << rejected[i] << "'";
+        EXPECT_EQ(-1, key);
+        EXPECT_TRUE(KioskManager::NormalizeOverlayHotkey(rejected[i]).empty()) << "'" << rejected[i] << "'";
+    }
+    EXPECT_EQ(std::string("F12+D"), KioskManager::NormalizeOverlayHotkey(KioskManager::kDefaultOverlayHotkey));
+}
+
+// Kiosk UI remediation Part F (F12, F14): an unsupported hotkey cannot be saved, a stored one the
+// parser rejects shows as the F12+D it runs as, and the timeout is clamped whoever writes it
+TEST(KioskSettingsTest, SavingRejectsBadHotkeysAndClampsTheTimeout) {
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    KioskDatabase& db = KioskDatabase::GetInstance();
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+
+    KioskConfigRecord cfg;
+    ASSERT_TRUE(db.GetConfig(cfg));
+    cfg.overlay_hotkey = "Shift+Q";
+    EXPECT_FALSE(ui.SaveConfig(cfg));
+    KioskConfigRecord stored;
+    ASSERT_TRUE(db.GetConfig(stored));
+    EXPECT_EQ("F12+D", stored.overlay_hotkey);
+
+    cfg.overlay_hotkey = "ctrl+q";
+    cfg.boot_timeout_sec = -5;
+    EXPECT_TRUE(ui.SaveConfig(cfg));
+    ASSERT_TRUE(db.GetConfig(stored));
+    EXPECT_EQ("Ctrl+Q", stored.overlay_hotkey) << "stored in its display form";
+    EXPECT_EQ(0, stored.boot_timeout_sec);
+
+    cfg.boot_timeout_sec = 500;
+    EXPECT_TRUE(db.UpdateConfig(cfg)) << "other writers are clamped as well";
+    ASSERT_TRUE(db.GetConfig(stored));
+    EXPECT_EQ(KioskDatabase::kMaxBootTimeoutSec, stored.boot_timeout_sec);
+
+    // Settings: the draft from a hand-edited spec the parser rejects
+    cfg.overlay_hotkey = "Hyper+Q";
+    ASSERT_TRUE(db.UpdateConfig(cfg));
+    ui.SetActiveTab(KioskHubTab::SETTINGS);
+    RenderShellFrames(ui, 2);
+    ASSERT_TRUE(ui.IsSettingsDraftLoaded());
+    EXPECT_EQ("F12+D", ui.GetSettingsDraft().overlay_hotkey) << "what the manager runs it as";
+    EXPECT_TRUE(ui.HasUnsavedSettings()) << "saving replaces the stored spec";
+
+    // Other writers ("Set as Default Boot") copy the cached config and still save; the stored
+    // spec stays as it was
+    KioskConfigRecord from_cache = ui.GetCachedConfig();
+    from_cache.boot_timeout_sec = 7;
+    EXPECT_TRUE(ui.SaveConfig(from_cache));
+    ASSERT_TRUE(db.GetConfig(stored));
+    EXPECT_EQ("Hyper+Q", stored.overlay_hotkey);
+    EXPECT_EQ(7, stored.boot_timeout_sec);
+    RenderShellFrames(ui, 2);
+    ASSERT_TRUE(ui.IsSettingsDraftLoaded());
+
+    ui.GetSettingsDraft().overlay_hotkey = "F13";
+    EXPECT_FALSE(ui.SaveSettingsDraft());
+    ASSERT_TRUE(db.GetConfig(stored));
+    EXPECT_EQ("Hyper+Q", stored.overlay_hotkey) << "nothing saved";
+
+    ui.GetSettingsDraft().overlay_hotkey = "F11+O";
+    ui.GetSettingsDraft().boot_timeout_sec = 999; // As a Ctrl+click on a slider without AlwaysClamp could
+    EXPECT_TRUE(ui.SaveSettingsDraft());
+    ASSERT_TRUE(db.GetConfig(stored));
+    EXPECT_EQ("F11+O", stored.overlay_hotkey);
+    EXPECT_EQ(KioskDatabase::kMaxBootTimeoutSec, stored.boot_timeout_sec);
+    RenderShellFrames(ui, 1);
+    EXPECT_FALSE(ui.HasUnsavedSettings());
+
+    ui.SetActiveTab(KioskHubTab::GAMES);
+    ui.InvalidateSettingsDraft();
+    mgr.Shutdown();
+    KioskDatabase::GetInstance().Close();
+}
+
+// Kiosk UI remediation Part F (F12): a theme chosen in Settings previews there only; leaving the
+// tab without saving shows the saved theme again, and the draft keeps the choice for a return
+TEST(KioskSettingsTest, ThemePreviewLastsOnlyWhileOnSettings) {
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+    ui.SetActiveTab(KioskHubTab::GAMES);
+    RenderShellFrames(ui, 1);
+    ASSERT_EQ("crt_amber", ui.GetCachedConfig().theme_name);
+    EXPECT_EQ("crt_amber", ui.GetThemePalette().name);
+
+    ui.SetActiveTab(KioskHubTab::SETTINGS);
+    RenderShellFrames(ui, 1);
+    ASSERT_TRUE(ui.IsSettingsDraftLoaded());
+    EXPECT_FALSE(ui.HasUnsavedSettings());
+    ui.GetSettingsDraft().theme_name = "crt_green";
+    RenderShellFrames(ui, 1);
+    EXPECT_EQ("crt_green", ui.GetThemePalette().name) << "previewed on Settings";
+    EXPECT_TRUE(ui.HasUnsavedSettings());
+
+    const KioskHubTab elsewhere[2] = {KioskHubTab::GAMES, KioskHubTab::MEDIA_POOL};
+    for (int t = 0; t < 2; ++t) {
+        ui.SetActiveTab(elsewhere[t]);
+        RenderShellFrames(ui, 1);
+        EXPECT_EQ("crt_amber", ui.GetThemePalette().name) << "the saved theme outside Settings, tab " << t;
+        ui.SetActiveTab(KioskHubTab::SETTINGS);
+        RenderShellFrames(ui, 1);
+        EXPECT_EQ("crt_green", ui.GetThemePalette().name) << "the unsaved choice is still there";
+    }
+
+    // Leaving through the tab bar: SetActiveTab runs inside the buttons' PushStyleColor scope, and
+    // the theme change must survive its pop
+    ui.NewFrame();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.0f, 0.0f, 0.0f, 1.0f));
+    ui.SetActiveTab(KioskHubTab::GAMES);
+    ImGui::PopStyleColor(2);
+    ui.RenderInteractiveShell();
+    ui.RenderFrame();
+    RenderShellFrames(ui, 1);
+    EXPECT_EQ("crt_amber", ui.GetThemePalette().name);
+    const ImVec4 text = ImGui::GetStyle().Colors[ImGuiCol_Text];
+    const ImVec4 amber_text = ui.GetThemePalette().text_primary;
+    EXPECT_TRUE(text.x == amber_text.x && text.y == amber_text.y && text.z == amber_text.z)
+        << "text colour is the saved theme's, not the preview's";
+    const ImVec4 button = ImGui::GetStyle().Colors[ImGuiCol_Button];
+    const ImVec4 amber_button = ui.GetThemePalette().accent_dim;
+    EXPECT_TRUE(button.x == amber_button.x && button.y == amber_button.y && button.z == amber_button.z);
+    ui.SetActiveTab(KioskHubTab::SETTINGS);
+    RenderShellFrames(ui, 1);
+    ASSERT_EQ("crt_green", ui.GetThemePalette().name);
+
+    // A catalog reload while previewing (a USB scan) keeps the preview
+    ui.InvalidateCatalogCache();
+    RenderShellFrames(ui, 1);
+    EXPECT_EQ("crt_green", ui.GetThemePalette().name);
+
+    EXPECT_TRUE(ui.SaveSettingsDraft());
+    ui.SetActiveTab(KioskHubTab::GAMES);
+    RenderShellFrames(ui, 1);
+    EXPECT_EQ("crt_green", ui.GetThemePalette().name) << "saved";
+    EXPECT_FALSE(ui.HasUnsavedSettings());
+
+    ui.InvalidateSettingsDraft();
+    mgr.Shutdown();
+    KioskDatabase::GetInstance().Close();
+}
+
 TEST(KioskCarouselTest, ValidatesDriveMediaCompatibilityAndComputesMaxSlotOrder) {
     EXPECT_TRUE(ViewCarousel::IsMediaCompatibleWithDrive("FLOPPY_35_1440K", "A"));
     EXPECT_TRUE(ViewCarousel::IsMediaCompatibleWithDrive("FLOPPY_525_360K", "B"));

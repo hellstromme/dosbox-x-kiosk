@@ -50,7 +50,10 @@ public:
     // runtime overlay) reach the manager, database, library service and USB bridge. Main thread only.
     static KioskManager& Manager();
     static const KioskContext& Core();
-    // Writes cfg to the manager's core and has the manager reload it. False when the write fails.
+    // Writes cfg to the manager's core and has the manager reload it, with the overlay hotkey in
+    // its display form. A hotkey KioskManager::ParseOverlayHotkey rejects is kept only when it is
+    // the one already stored (it runs as F12+D; callers that change other fields, such as "Set as
+    // Default Boot", still save). False for a newly chosen rejected hotkey, or when the write fails.
     bool SaveConfig(const KioskConfigRecord& cfg);
     bool InitializeBackend(SDL_Window* window, void* gl_context);
     void ShutdownBackend();
@@ -114,6 +117,15 @@ public:
     // Zero-per-frame-SQLite catalog cache
     void InvalidateCatalogCache();
     void InvalidateSettingsDraft();
+    // The Settings tab's editable copy of the config, loaded on its first frame (and again after
+    // the stored config changes). While the tab shows, its theme is previewed; elsewhere the
+    // saved theme shows.
+    KioskConfigRecord& GetSettingsDraft() { return m_settings_draft; }
+    bool IsSettingsDraftLoaded() const { return m_settings_draft_loaded; }
+    // The draft differs from the saved config in a field Settings edits
+    bool HasUnsavedSettings() const;
+    // Validates and saves the draft (the Save button); posts a toast either way
+    bool SaveSettingsDraft();
     void EnsureCatalogCacheLoaded();
     const KioskConfigRecord& GetCachedConfig() const { return m_cached_config; }
     const std::vector<CatalogItemRecord>& GetCachedItems() const { return m_cached_items; }
@@ -133,6 +145,11 @@ private:
     // Sets io.DisplaySize / DisplayFramebufferScale and m_ui_scale for a window of window_size
     void ApplyUiScale(const ImVec2& window_size, const ImVec2& framebuffer_scale);
     void RenderSettingsTab();
+    void LoadSettingsDraft();
+    // Applies the draft's theme on Settings, the saved one elsewhere, when it is not showing.
+    // Only at a frame's start (EnsureCatalogCacheLoaded), outside any PushStyleColor scope whose
+    // pop would put the old colours back.
+    void SyncThemeWithSettings();
     void RenderToastOverlay(float delta_sec);
     void ShowToastInternal(const std::string& message, float duration_sec, // Keeps a held toast
                            std::function<bool()> claim = std::function<bool()>());
@@ -163,7 +180,6 @@ private:
     // Settings editor draft state
     bool m_settings_draft_loaded = false;
     KioskConfigRecord m_settings_draft;
-    char m_settings_hotkey_buf[32] = {0};
 
     // Toast notification state
     std::string m_toast_message;

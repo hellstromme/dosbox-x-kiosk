@@ -127,7 +127,9 @@ public:
 
     // 1. Kiosk Configuration
     bool GetConfig(KioskConfigRecord& out_config);
+    // Stores boot_timeout_sec clamped to 0..kMaxBootTimeoutSec
     bool UpdateConfig(const KioskConfigRecord& config);
+    static const int kMaxBootTimeoutSec = 120;
 
     // 2. Virtual Machines
     // User machines first, then import containers, each by name
