@@ -7,6 +7,7 @@
 #include "fs/fat_volume.h"
 #include "sqlite3.h"
 #include "logging.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1519,6 +1520,8 @@ bool KioskDatabase::GetConfig(KioskConfigRecord& out_config) {
     return found;
 }
 
+const int KioskDatabase::kMaxBootTimeoutSec; // Bound by reference (std::min)
+
 bool KioskDatabase::UpdateConfig(const KioskConfigRecord& config) {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     if (!m_db || TxLostInternal()) return false;
@@ -1529,7 +1532,9 @@ bool KioskDatabase::UpdateConfig(const KioskConfigRecord& config) {
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
 
-    sqlite3_bind_int(stmt, 1, config.boot_timeout_sec);
+    // Whatever the writer, the countdown runs 0..kMaxBootTimeoutSec seconds
+    const int boot_timeout_sec = (std::max)(0, (std::min)(config.boot_timeout_sec, kMaxBootTimeoutSec));
+    sqlite3_bind_int(stmt, 1, boot_timeout_sec);
     sqlite3_bind_text(stmt, 2, config.default_boot_action.c_str(), -1, SQLITE_TRANSIENT);
     BindTextOrNull(stmt, 3, config.default_target_uuid);
     sqlite3_bind_text(stmt, 4, config.overlay_hotkey.c_str(), -1, SQLITE_TRANSIENT);

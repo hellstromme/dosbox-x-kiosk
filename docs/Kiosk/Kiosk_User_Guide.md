@@ -94,6 +94,10 @@ The mouse works everywhere. The header has the tabs and **Quick DOS** (boot plai
 |---|---|
 | `F12+D`, `F11+O`, controller `Guide` | Opens the runtime overlay (pauses the CPU and audio, releases the mouse). These always work; `kiosk_config.overlay_hotkey` adds one more chord. |
 
+**Settings > Runtime Overlay Hotkey** picks that extra key: `F10`, `F11`, `F12`, `Ctrl` or `Alt` held with a letter (`F12+D`, `Ctrl+X`), or `F1`–`F10` on its own. `F11` and `F12` cannot be used on their own, because each starts a built-in chord. Settings cannot save any other value. A value outside this list, entered straight into the database, is ignored and the overlay opens with `F12+D`; this includes a stored `F11` or `F12` on its own, which earlier versions accepted. The key press that opens the overlay does not reach the game. The hub footer shows the configured key.
+
+In **Settings**, a theme you pick shows straight away. If you leave the tab without saving, the saved theme comes back; your choice is still there when you return. **Unsaved changes** shows next to **Save Settings** until you save.
+
 ### Runtime overlay (`STATE_RUNTIME_OVERLAY`)
 
 | Input | Action |
