@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 extern bool Kiosk_IsPreBootFullscreen(void);
@@ -227,6 +228,17 @@ bool KioskUI::InitializeBackend(SDL_Window* window, void* gl_context) {
 
     m_window = window;
     m_backend_initialized = true;
+    // Mirrors imgui_impl_sdl2.cpp's capture_and_global_state_whitelist: only these drivers report
+    // the global mouse position (Wayland and rpi do not), so only on them does the backend's
+    // unfocused-mouse fallback run and need converting to logical pixels
+    m_backend_uses_global_mouse = false;
+    const char* const video_driver = SDL_GetCurrentVideoDriver();
+    static const char* const kGlobalMouseDrivers[] = {"windows", "cocoa", "x11", "DIVE", "VMAN"};
+    for (size_t i = 0; video_driver && i < sizeof(kGlobalMouseDrivers) / sizeof(kGlobalMouseDrivers[0]); ++i) {
+        if (strncmp(video_driver, kGlobalMouseDrivers[i], strlen(kGlobalMouseDrivers[i])) == 0) {
+            m_backend_uses_global_mouse = true;
+        }
+    }
     LOG_MSG("KIOSK: Dear ImGui SDL2/OpenGL backends initialized successfully");
     return true;
 }
@@ -244,6 +256,7 @@ void KioskUI::ShutdownBackend() {
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplSDL2_Shutdown();
         m_backend_initialized = false;
+        m_backend_uses_global_mouse = false;
         m_window = nullptr;
     }
 }
@@ -361,10 +374,12 @@ void KioskUI::NewFrame() {
         if (!SDL_GetRelativeMouseMode()) {
             SDL_Window* const mouse_focus = SDL_GetMouseFocus();
             int mouse_x = 0, mouse_y = 0;
-            if (mouse_focus == nullptr && m_ui_scale != 1.0f) {
+            if (mouse_focus == nullptr && m_ui_scale != 1.0f && m_backend_uses_global_mouse &&
+                SDL_GetKeyboardFocus() == m_window && SDL_GetMouseState(nullptr, nullptr) == 0) {
                 // Without mouse focus (just after a window or fullscreen change, before the first
                 // motion event) the backend queues the global mouse position in window pixels;
-                // queue it again in logical pixels so it wins
+                // queue it again in logical pixels so it wins. The conditions are the backend's:
+                // elsewhere it leaves the position invalid, and so must this.
                 int win_x = 0, win_y = 0;
                 SDL_GetGlobalMouseState(&mouse_x, &mouse_y);
                 SDL_GetWindowPosition(m_window, &win_x, &win_y);

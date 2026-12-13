@@ -148,6 +148,7 @@ private:
     SDL_Window* m_window = nullptr;
     float m_ui_scale = 1.0f;
     ImVec2 m_headless_window_size = ImVec2(0.0f, 0.0f);
+    bool m_backend_uses_global_mouse = false; // The SDL backend's video-driver whitelist matched
 
     KioskHubTab m_active_tab = KioskHubTab::GAMES;
     KioskThemePalette m_theme;
