@@ -121,9 +121,9 @@ void ViewWatchdog::Render(float remaining_sec) {
     if (ImGui::Begin("##KioskWatchdogScreen", nullptr, flags)) {
         // Header
         ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
-        ImGui::SetWindowFontScale(1.45f);
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.45f);
         ImGui::Text("DOSBOX-X KIOSK EDITION");
-        ImGui::SetWindowFontScale(1.0f);
+        ImGui::PopFont();
         ImGui::PopStyleColor();
 
         ImGui::PushStyleColor(ImGuiCol_Text, pal.text_muted);
@@ -144,9 +144,9 @@ void ViewWatchdog::Render(float remaining_sec) {
             ImGui::Spacing();
 
             ImGui::PushStyleColor(ImGuiCol_Text, pal.text_primary);
-            ImGui::SetWindowFontScale(1.30f);
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.30f);
             ImGui::TextUnformatted(m_preview.title.c_str());
-            ImGui::SetWindowFontScale(1.0f);
+            ImGui::PopFont();
             ImGui::PopStyleColor();
 
             ImGui::PushStyleColor(ImGuiCol_Text, pal.text_muted);

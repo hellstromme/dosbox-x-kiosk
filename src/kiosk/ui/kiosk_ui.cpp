@@ -9,6 +9,7 @@
 #include "view_wizard.h"
 #include "runtime_overlay.h"
 #include "confirm_modal.h"
+#include "font_open_sans.h"
 #include "../kiosk_main.h"
 #include "../kiosk_context.h"
 #include "../kiosk_db.h"
@@ -25,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 extern bool Kiosk_IsPreBootFullscreen(void);
@@ -181,7 +183,19 @@ bool KioskUI::InitializeContext(KioskManager& manager) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     io.IniFilename = nullptr; // Do not pollute working directory with imgui.ini
 
+    // Open Sans, embedded (the atlas keeps a pointer to the static array, it does not copy or
+    // free it). ImGui sizes it on demand: PushFont(nullptr, size) needs no extra atlas entries.
+    ImFontConfig font_cfg;
+    font_cfg.FontDataOwnedByAtlas = false;
+    std::snprintf(font_cfg.Name, sizeof(font_cfg.Name), "%s", "Open Sans Regular");
+    if (!io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(kOpenSansRegularTtf),
+                                        static_cast<int>(kOpenSansRegularTtfSize), kBaseFontSize, &font_cfg)) {
+        LOG_MSG("KIOSK: Could not load the embedded UI font; using ImGui's default font");
+    }
+
     ImGui::StyleColorsDark();
+    ImGui::GetStyle().FontSizeBase = kBaseFontSize;
+    m_ui_scale = 1.0f;
     m_context_initialized = true;
     ApplyTheme(m_theme.name);
 
@@ -214,6 +228,17 @@ bool KioskUI::InitializeBackend(SDL_Window* window, void* gl_context) {
 
     m_window = window;
     m_backend_initialized = true;
+    // Mirrors imgui_impl_sdl2.cpp's capture_and_global_state_whitelist: only these drivers report
+    // the global mouse position (Wayland and rpi do not), so only on them does the backend's
+    // unfocused-mouse fallback run and need converting to logical pixels
+    m_backend_uses_global_mouse = false;
+    const char* const video_driver = SDL_GetCurrentVideoDriver();
+    static const char* const kGlobalMouseDrivers[] = {"windows", "cocoa", "x11", "DIVE", "VMAN"};
+    for (size_t i = 0; video_driver && i < sizeof(kGlobalMouseDrivers) / sizeof(kGlobalMouseDrivers[0]); ++i) {
+        if (strncmp(video_driver, kGlobalMouseDrivers[i], strlen(kGlobalMouseDrivers[i])) == 0) {
+            m_backend_uses_global_mouse = true;
+        }
+    }
     LOG_MSG("KIOSK: Dear ImGui SDL2/OpenGL backends initialized successfully");
     return true;
 }
@@ -231,6 +256,7 @@ void KioskUI::ShutdownBackend() {
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplSDL2_Shutdown();
         m_backend_initialized = false;
+        m_backend_uses_global_mouse = false;
         m_window = nullptr;
     }
 }
@@ -244,6 +270,8 @@ void KioskUI::Shutdown() {
         m_loaded_generation = 0;
         m_cache_generation.fetch_add(1, std::memory_order_acq_rel);
         m_settings_draft_loaded = false;
+        m_ui_scale = 1.0f;
+        m_headless_window_size = ImVec2(0.0f, 0.0f);
         m_cached_items.clear();
         m_cached_machines.clear();
         m_cached_os_dists.clear();
@@ -252,11 +280,43 @@ void KioskUI::Shutdown() {
     }
 }
 
+constexpr float KioskUI::kDesignHeight;
+constexpr float KioskUI::kMaxUiScale;
+constexpr float KioskUI::kBaseFontSize;
+
+void KioskUI::ApplyUiScale(const ImVec2& window_size, const ImVec2& framebuffer_scale) {
+    // Lay out at window_size / scale and render that at framebuffer_scale * scale: every size,
+    // padding and font grows together, and fonts are rasterized at the final pixel density
+    ImGuiIO& io = ImGui::GetIO();
+    m_ui_scale = UiScaleForHeight(window_size.y);
+    io.DisplaySize = ImVec2(window_size.x / m_ui_scale, window_size.y / m_ui_scale);
+    io.DisplayFramebufferScale = ImVec2(framebuffer_scale.x * m_ui_scale, framebuffer_scale.y * m_ui_scale);
+}
+
+float KioskUI::UiScaleForHeight(float window_height) {
+    if (!(window_height > kDesignHeight)) return 1.0f; // Also NaN / unset
+    return std::min(window_height / kDesignHeight, kMaxUiScale);
+}
+
+void KioskUI::ScaleMouseEventForUi(SDL_Event& event, float scale) {
+    if (event.type != SDL_MOUSEMOTION || !(scale > 0.0f) || scale == 1.0f) return;
+    event.motion.x = static_cast<Sint32>(std::floor(static_cast<float>(event.motion.x) / scale));
+    event.motion.y = static_cast<Sint32>(std::floor(static_cast<float>(event.motion.y) / scale));
+    event.motion.xrel = static_cast<Sint32>(std::floor(static_cast<float>(event.motion.xrel) / scale));
+    event.motion.yrel = static_cast<Sint32>(std::floor(static_cast<float>(event.motion.yrel) / scale));
+}
+
 bool KioskUI::ProcessEvent(const SDL_Event* event) {
     if (!event) return false;
     bool handled = false;
     if (m_backend_initialized && m_window) {
-        handled = ImGui_ImplSDL2_ProcessEvent(event);
+        if (event->type == SDL_MOUSEMOTION && m_ui_scale != 1.0f) {
+            SDL_Event scaled = *event;
+            ScaleMouseEventForUi(scaled, m_ui_scale);
+            handled = ImGui_ImplSDL2_ProcessEvent(&scaled);
+        } else {
+            handled = ImGui_ImplSDL2_ProcessEvent(event);
+        }
     }
 
     if (GetManager().GetState() == KioskState::STATE_SHELL_INTERACTIVE) {
@@ -305,14 +365,49 @@ void KioskUI::NewFrame() {
         }
     }
     ViewCarousel::GetInstance().PollBackgroundJobs(); // Finished background imports / scans
+    ImGuiIO& io = ImGui::GetIO();
     if (m_backend_initialized && m_window) {
         ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplSDL2_NewFrame();
+        const float previous_scale = m_ui_scale;
+        ImGui_ImplSDL2_NewFrame(); // Sets DisplaySize (window pixels) and the framebuffer scale
+        ApplyUiScale(io.DisplaySize, io.DisplayFramebufferScale);
+        if (!SDL_GetRelativeMouseMode()) {
+            SDL_Window* const mouse_focus = SDL_GetMouseFocus();
+            int mouse_x = 0, mouse_y = 0;
+            if (mouse_focus == nullptr && m_ui_scale != 1.0f && m_backend_uses_global_mouse &&
+                SDL_GetKeyboardFocus() == m_window && SDL_GetMouseState(nullptr, nullptr) == 0) {
+                // Without mouse focus (just after a window or fullscreen change, before the first
+                // motion event) the backend queues the global mouse position in window pixels;
+                // queue it again in logical pixels so it wins. The conditions are the backend's:
+                // elsewhere it leaves the position invalid, and so must this.
+                int win_x = 0, win_y = 0;
+                SDL_GetGlobalMouseState(&mouse_x, &mouse_y);
+                SDL_GetWindowPosition(m_window, &win_x, &win_y);
+                io.AddMousePosEvent(static_cast<float>(mouse_x - win_x) / m_ui_scale,
+                                    static_cast<float>(mouse_y - win_y) / m_ui_scale);
+            } else if (mouse_focus == m_window && m_ui_scale != previous_scale) {
+                // The scale changed under a still pointer (the window was resized): its stored
+                // position, and any motion queued before this frame, used the old scale. Queued
+                // last, so a click queued earlier still lands where it was made.
+                SDL_GetMouseState(&mouse_x, &mouse_y);
+                io.AddMousePosEvent(static_cast<float>(mouse_x) / m_ui_scale,
+                                    static_cast<float>(mouse_y) / m_ui_scale);
+            }
+        }
     } else {
         // Headless fallback (unit tests without SDL2/OpenGL backend)
-        ImGuiIO& io = ImGui::GetIO();
-        if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f) {
-            io.DisplaySize = ImVec2(1280.0f, 720.0f);
+        if (m_headless_window_size.x > 0.0f && m_headless_window_size.y > 0.0f) {
+            ApplyUiScale(m_headless_window_size, ImVec2(1.0f, 1.0f));
+        } else {
+            if (m_ui_scale != 1.0f) {
+                // A headless size was set and then cleared: back to an unscaled 1280x720
+                m_ui_scale = 1.0f;
+                io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+                io.DisplaySize = ImVec2(1280.0f, 720.0f);
+            }
+            if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f) {
+                io.DisplaySize = ImVec2(1280.0f, 720.0f);
+            }
         }
         if (io.DeltaTime <= 0.0f) {
             io.DeltaTime = 1.0f / 60.0f;
@@ -848,9 +943,9 @@ void KioskUI::RenderInteractiveShell() {
         // --- 1. Top Navigation Header Bar (wraps cleanly on 640x480 viewports) ---
         const float win_right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
         ImGui::PushStyleColor(ImGuiCol_Text, m_theme.accent);
-        ImGui::SetWindowFontScale(1.25f);
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
         ImGui::Text("DOSBOX-X KIOSK");
-        ImGui::SetWindowFontScale(1.0f);
+        ImGui::PopFont();
         ImGui::PopStyleColor();
 
         static const char* kTabNames[6] = {

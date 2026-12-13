@@ -1901,6 +1901,7 @@ for /d %%i in ("$(SolutionDir)\..\contrib\translations\*") do copy "%%i\*.lng" "
     <ClInclude Include="..\src\kiosk\ingest\archive\process_runner.h" />
     <ClInclude Include="..\src\kiosk\emu_bridge\kiosk_media_bridge.h" />
     <ClInclude Include="..\src\kiosk\ui\confirm_modal.h" />
+    <ClInclude Include="..\src\kiosk\ui\font_open_sans.h" />
     <ClInclude Include="..\include\8255.h" />
     <ClInclude Include="..\include\bios.h" />
     <ClInclude Include="..\include\bios_disk.h" />

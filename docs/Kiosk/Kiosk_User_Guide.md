@@ -61,6 +61,8 @@ Session files go to `%TEMP%` on Windows (`kiosk_session.conf`, `kiosk_dispatch.i
 
 ## 2. Controls
 
+The countdown, hub and runtime overlay are laid out for a 720-pixel-tall screen and scale with the window: unchanged up to 720 pixels, then in proportion (1.5x at 1080p, 3x at 4K and above), so text stays readable from a sofa. The UI font is Open Sans, built into the program.
+
 ### Countdown (`STATE_COUNTDOWN_IDLE`)
 
 | Input | Action |
