@@ -5784,6 +5784,57 @@ TEST(KioskRuntimeOverlayTest, QuitAndRebootNeedASecondPressInTime) {
     EXPECT_TRUE(ov.PressArmable(Armed::QUIT, 0x00000200u)); // 0x300 ms later
 }
 
+// PR #44 review: an armed button keeps its ImGui id (so gamepad / keyboard focus stays on it for
+// the second press), and pressing any other overlay control cancels the arm
+TEST(KioskRuntimeOverlayTest, ArmedButtonKeepsFocusAndOtherControlsDisarm) {
+    typedef RuntimeOverlay::ArmedAction Armed;
+    RuntimeOverlay& ov = RuntimeOverlay::GetInstance();
+    KioskUI& ui = KioskUI::GetInstance();
+    const bool ui_was_initialized = ui.IsInitialized(); // Leave the UI as this test found it
+    ASSERT_TRUE(ui.InitializeContext());
+    ImGui::GetIO().DisplaySize = ImVec2(1280.0f, 720.0f);
+    auto overlay_frames = [&ui](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            ui.NewFrame();
+            ui.RenderRuntimeOverlayPlaceholder();
+            ui.RenderFrame();
+        }
+    };
+    ov.Disarm();
+    overlay_frames(2);
+    const unsigned int reboot_id = ov.GetRebootButtonId();
+    const unsigned int quit_id = ov.GetQuitButtonId();
+    ASSERT_NE(0u, reboot_id);
+    ASSERT_NE(0u, quit_id);
+    EXPECT_NE(reboot_id, quit_id);
+
+    ov.PressArmable(Armed::REBOOT, SDL_GetTicks());
+    overlay_frames(1);
+    EXPECT_TRUE(ov.IsArmed(Armed::REBOOT, SDL_GetTicks()));
+    EXPECT_EQ(reboot_id, ov.GetRebootButtonId()) << "the armed label must not change the button's id";
+    ov.PressArmable(Armed::QUIT, SDL_GetTicks());
+    overlay_frames(1);
+    EXPECT_TRUE(ov.IsArmed(Armed::QUIT, SDL_GetTicks()));
+    EXPECT_EQ(quit_id, ov.GetQuitButtonId());
+
+    // The armed buttons themselves do not disarm; anything else does
+    ov.NoteActivatedItem(quit_id);
+    ov.NoteActivatedItem(reboot_id);
+    EXPECT_TRUE(ov.IsArmed(Armed::QUIT, SDL_GetTicks()));
+    const unsigned int other_id = (reboot_id ^ quit_id) | 1u; // Stands in for any other control
+    ASSERT_TRUE(other_id != reboot_id && other_id != quit_id);
+    ov.NoteActivatedItem(other_id);
+    EXPECT_FALSE(ov.IsArmed(Armed::QUIT, SDL_GetTicks()));
+
+    // The view hotkey (V / F2 / pad Y) counts too
+    ov.PressArmable(Armed::QUIT, SDL_GetTicks());
+    const CaddyViewMode mode = ov.GetViewMode();
+    ov.ToggleViewMode();
+    EXPECT_FALSE(ov.IsArmed(Armed::QUIT, SDL_GetTicks()));
+    ov.SetViewMode(mode);
+    if (!ui_was_initialized) ui.Shutdown();
+}
+
 TEST(KioskCarouselTest, ValidatesDriveMediaCompatibilityAndComputesMaxSlotOrder) {
     EXPECT_TRUE(ViewCarousel::IsMediaCompatibleWithDrive("FLOPPY_35_1440K", "A"));
     EXPECT_TRUE(ViewCarousel::IsMediaCompatibleWithDrive("FLOPPY_525_360K", "B"));

@@ -86,7 +86,7 @@ KioskExitWording KioskExitWordingFor(KioskHostProfile profile) {
     KioskExitWording w;
     if (profile == KioskHostProfile::APPLIANCE_KMSDRM) {
         w.action = "Restart Kiosk";
-        w.body = "Restart the kiosk? It closes and the appliance starts it again, back at this screen.";
+        w.body = "Restart the kiosk? It closes and the appliance starts it again, as it does at power-on.";
     } else {
         w.action = "Exit to Desktop";
         w.body = "Close DOSBox-X Kiosk and return to the desktop?";

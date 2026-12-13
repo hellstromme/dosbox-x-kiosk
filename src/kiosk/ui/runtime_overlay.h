@@ -101,6 +101,12 @@ public:
     // True when this press should act (the button was armed and still is); otherwise arms it
     bool PressArmable(ArmedAction which, uint32_t now_ms);
     bool IsArmed(ArmedAction which, uint32_t now_ms) const;
+    void Disarm() { m_armed = ArmedAction::NONE; }
+    // An ImGui item activated this frame: anything but the Reboot or Quit button disarms
+    void NoteActivatedItem(unsigned int imgui_id);
+    // The footer buttons' ImGui ids as last drawn; fixed whatever the label says
+    unsigned int GetRebootButtonId() const { return m_reboot_button_id; }
+    unsigned int GetQuitButtonId() const { return m_quit_button_id; }
 
 private:
     RuntimeOverlay() = default;
@@ -128,6 +134,8 @@ private:
     std::string m_status_message;
     ArmedAction m_armed = ArmedAction::NONE;
     uint32_t m_armed_at_ms = 0;
+    unsigned int m_reboot_button_id = 0;
+    unsigned int m_quit_button_id = 0;
 };
 
 #endif // DOSBOX_KIOSK_RUNTIME_OVERLAY_H

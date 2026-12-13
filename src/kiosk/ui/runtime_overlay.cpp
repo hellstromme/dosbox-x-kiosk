@@ -16,6 +16,7 @@
 #include "keyboard.h"
 #include "logging.h"
 #include "imgui.h"
+#include "imgui_internal.h" // GImGui->ActiveIdIsJustActivated: another control was pressed
 #include "SDL.h"
 
 #include <cstdio>
@@ -122,6 +123,7 @@ void RuntimeOverlay::ToggleViewMode() {
                       ? CaddyViewMode::LIST
                       : CaddyViewMode::SKEUOMORPHIC;
     m_focus_selected_card = true; // Keep focus on the same disk in the other view
+    Disarm(); // V / F2 / pad Y count as another control, like the button
     LOG_MSG("KIOSK Overlay: Toggled CaddyViewMode to %s.",
             (m_view_mode == CaddyViewMode::SKEUOMORPHIC) ? "SKEUOMORPHIC" : "LIST");
 }
@@ -145,6 +147,10 @@ bool RuntimeOverlay::PressArmable(ArmedAction which, uint32_t now_ms) {
     m_armed = which;
     m_armed_at_ms = now_ms;
     return false;
+}
+
+void RuntimeOverlay::NoteActivatedItem(unsigned int imgui_id) {
+    if (imgui_id != 0 && imgui_id != m_reboot_button_id && imgui_id != m_quit_button_id) Disarm();
 }
 
 void RuntimeOverlay::OnEnterOverlay() {
@@ -949,23 +955,25 @@ void RuntimeOverlay::RenderFooterBar() {
     if (ImGui::Button("Resume Game [Esc / F12+D]", ImVec2(220.0f, 34.0f))) {
         KioskUI::Manager().ResumeEmulation();
     }
-    // Two presses to act (see PressArmable). The ## ids stay fixed, so the button keeps
-    // navigation focus when its label changes.
+    // Two presses to act (see PressArmable). The ### ids leave the label out of the button's id,
+    // so it keeps navigation focus when its label changes.
     // The labels keep the buttons' widths, so the row fits a 640-wide screen; the warning goes
     // on its own line.
     const uint32_t now = SDL_GetTicks();
     const bool reboot_armed = IsArmed(ArmedAction::REBOOT, now);
     ImGui::SameLine();
-    if (ImGui::Button(reboot_armed ? "Press again to reboot##OverlayReboot" : "Send Ctrl+Alt+Del Reboot##OverlayReboot",
+    if (ImGui::Button(reboot_armed ? "Press again to reboot###OverlayReboot" : "Send Ctrl+Alt+Del Reboot###OverlayReboot",
                       ImVec2(210.0f, 34.0f))) {
         if (PressArmable(ArmedAction::REBOOT, now)) SendCtrlAltDelToGuest();
     }
+    m_reboot_button_id = ImGui::GetItemID();
     const bool quit_armed = IsArmed(ArmedAction::QUIT, now);
     ImGui::SameLine();
-    if (ImGui::Button(quit_armed ? "Press again to quit##OverlayQuit" : "Quit to Kiosk Hub##OverlayQuit",
+    if (ImGui::Button(quit_armed ? "Press again to quit###OverlayQuit" : "Quit to Kiosk Hub###OverlayQuit",
                       ImVec2(190.0f, 34.0f))) {
         if (PressArmable(ArmedAction::QUIT, now)) KioskUI::Manager().AbortSessionToShell();
     }
+    m_quit_button_id = ImGui::GetItemID();
     if (reboot_armed || quit_armed) {
         ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "%s",
                            reboot_armed ? "Unsaved progress in the guest is lost. Press again within 3 seconds to reboot."
@@ -1013,6 +1021,10 @@ void RuntimeOverlay::Render() {
 
         RenderGlobalMediaPoolDrawer();
         RenderFooterBar();
+        // Pressing any other control (view, pool drawer, eject, a disk...) cancels a pending
+        // Reboot or Quit; the ids are known once the footer is drawn
+        const ImGuiContext& g = *GImGui;
+        if (g.ActiveIdIsJustActivated) NoteActivatedItem(g.ActiveId);
     }
     ImGui::End();
 }
