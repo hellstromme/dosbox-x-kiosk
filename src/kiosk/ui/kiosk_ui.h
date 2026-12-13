@@ -63,6 +63,23 @@ public:
     void NewFrame();
     void RenderFrame();
 
+    // 10-foot scaling. The UI is laid out in logical pixels for a screen kDesignHeight tall; a
+    // taller window shows it UiScaleForHeight() times larger (ImGui renders the logical size at
+    // that framebuffer scale, so text is rasterized sharp at full resolution). Smaller windows
+    // keep scale 1 (the layout already fits 640x480).
+    static constexpr float kDesignHeight = 720.0f;
+    static constexpr float kMaxUiScale = 3.0f;
+    static constexpr float kBaseFontSize = 16.0f; // Logical pixels (Open Sans, embedded)
+    static float UiScaleForHeight(float window_height);
+    // SDL reports the mouse in window pixels; ImGui works in logical ones. Divides a motion
+    // event's position by scale (other events are left alone).
+    static void ScaleMouseEventForUi(SDL_Event& event, float scale);
+    // The scale the last frame used (1 before the first frame)
+    float GetUiScale() const { return m_ui_scale; }
+    // Headless frames (no window): the window size to lay out for, as a window would report it.
+    // Unset (0x0), headless frames keep io.DisplaySize as given and scale 1.
+    void SetHeadlessWindowSize(const ImVec2& size) { m_headless_window_size = size; }
+
     // Active state rendering & compositing
     void RenderCrtBackdrop();
     void RenderCountdownBanner(float remaining_sec);
@@ -113,6 +130,8 @@ private:
     KioskUI& operator=(const KioskUI&) = delete;
 
     void ProcessPendingInputActions();
+    // Sets io.DisplaySize / DisplayFramebufferScale and m_ui_scale for a window of window_size
+    void ApplyUiScale(const ImVec2& window_size, const ImVec2& framebuffer_scale);
     void RenderSettingsTab();
     void RenderToastOverlay(float delta_sec);
     void ShowToastInternal(const std::string& message, float duration_sec, // Keeps a held toast
@@ -127,6 +146,8 @@ private:
     uint64_t m_loaded_generation = 0;        // m_cache_generation + DB change generation at load
     uint64_t m_loaded_config_generation = 0; // DB config generation the settings draft was taken from
     SDL_Window* m_window = nullptr;
+    float m_ui_scale = 1.0f;
+    ImVec2 m_headless_window_size = ImVec2(0.0f, 0.0f);
 
     KioskHubTab m_active_tab = KioskHubTab::GAMES;
     KioskThemePalette m_theme;

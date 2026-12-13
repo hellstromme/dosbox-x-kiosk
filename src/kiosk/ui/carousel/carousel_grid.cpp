@@ -308,11 +308,11 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
         if (ImGui::BeginChild("##CarouselEmptyState", ImVec2(-1.0f, 260.0f), true)) {
             ImGui::Spacing();
             ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
-            ImGui::SetWindowFontScale(1.25f);
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
             ImGui::TextUnformatted(item_type == "GAME"
                                        ? "No Games in Your Kiosk Library Yet"
                                        : "No Applications in Your Kiosk Library Yet");
-            ImGui::SetWindowFontScale(1.0f);
+            ImGui::PopFont();
             ImGui::PopStyleColor();
             ImGui::Spacing();
             ImGui::TextWrapped(
@@ -400,9 +400,9 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
     if (ImGui::BeginChild("##FocusedItemDetail", ImVec2(-1.0f, 148.0f), true)) {
         ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
-        ImGui::SetWindowFontScale(1.25f);
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
         ImGui::TextUnformatted(focused.title.c_str());
-        ImGui::SetWindowFontScale(1.0f);
+        ImGui::PopFont();
         ImGui::PopStyleColor();
 
         ImGui::SameLine();
@@ -582,9 +582,9 @@ void ViewCarousel::RenderMachinesTab() {
     if (ImGui::BeginChild("##MachineDetailPanel", ImVec2(-1.0f, 152.0f), true)) {
         if (m_selected_machine_idx == 0) {
             ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
-            ImGui::SetWindowFontScale(1.22f);
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.22f);
             ImGui::Text("Quick Start: Default DOSBox-X Shell");
-            ImGui::SetWindowFontScale(1.0f);
+            ImGui::PopFont();
             ImGui::PopStyleColor();
             ImGui::TextWrapped("Boots standard DOSBox-X integrated DOS immediately with zero setup required.");
             ImGui::Spacing();
@@ -602,9 +602,9 @@ void ViewCarousel::RenderMachinesTab() {
             const ArchetypeProfile* prof = ArchetypeManager::GetInstance().GetArchetype(mach.archetype_id);
 
             ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
-            ImGui::SetWindowFontScale(1.22f);
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.22f);
             ImGui::TextUnformatted(mach.display_name.c_str());
-            ImGui::SetWindowFontScale(1.0f);
+            ImGui::PopFont();
             ImGui::PopStyleColor();
             // Import containers hold imported games; deleting one in use would take them all
             int container_items = 0;

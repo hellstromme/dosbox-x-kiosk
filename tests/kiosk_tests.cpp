@@ -45,7 +45,9 @@
 #include "pic.h"
 #include "timer.h"
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <limits>
 #include <fstream>
 #include <iterator>
 #include <thread>
@@ -5832,6 +5834,247 @@ TEST(KioskRuntimeOverlayTest, ArmedButtonKeepsFocusAndOtherControlsDisarm) {
     ov.ToggleViewMode();
     EXPECT_FALSE(ov.IsArmed(Armed::QUIT, SDL_GetTicks()));
     ov.SetViewMode(mode);
+    if (!ui_was_initialized) ui.Shutdown();
+}
+
+// Kiosk UI remediation Part E (F10): the UI scales with the window: 1 up to the 720-pixel design
+// height, then in proportion, capped at 3
+TEST(KioskReadabilityTest, UiScaleFollowsTheWindowHeight) {
+    EXPECT_FLOAT_EQ(1.0f, KioskUI::UiScaleForHeight(480.0f));
+    EXPECT_FLOAT_EQ(1.0f, KioskUI::UiScaleForHeight(720.0f));
+    EXPECT_FLOAT_EQ(1.5f, KioskUI::UiScaleForHeight(1080.0f));
+    EXPECT_FLOAT_EQ(2.0f, KioskUI::UiScaleForHeight(1440.0f));
+    EXPECT_FLOAT_EQ(3.0f, KioskUI::UiScaleForHeight(2160.0f));
+    EXPECT_FLOAT_EQ(3.0f, KioskUI::UiScaleForHeight(4320.0f)) << "capped";
+    EXPECT_FLOAT_EQ(1.0f, KioskUI::UiScaleForHeight(0.0f));
+    EXPECT_FLOAT_EQ(1.0f, KioskUI::UiScaleForHeight(std::numeric_limits<float>::quiet_NaN()));
+
+    // The mouse arrives in window pixels and is handed to ImGui in logical ones
+    SDL_Event motion = {};
+    motion.type = SDL_MOUSEMOTION;
+    motion.motion.x = 1500;
+    motion.motion.y = 901;
+    motion.motion.xrel = 6;
+    motion.motion.yrel = -3;
+    KioskUI::ScaleMouseEventForUi(motion, 1.5f);
+    EXPECT_EQ(1000, motion.motion.x);
+    EXPECT_EQ(600, motion.motion.y);
+    EXPECT_EQ(4, motion.motion.xrel);
+    EXPECT_EQ(-2, motion.motion.yrel);
+    SDL_Event button = {};
+    button.type = SDL_MOUSEBUTTONDOWN;
+    button.button.x = 1500;
+    KioskUI::ScaleMouseEventForUi(button, 1.5f);
+    EXPECT_EQ(1500, button.button.x) << "only motion carries the position ImGui uses";
+}
+
+// Every screen renders from 640x480 to 3840x2160 (an ImGui assert would abort the run) and the
+// text grows with the window: the embedded Open Sans, sized in logical pixels
+TEST(KioskReadabilityTest, ScreensRenderAtEverySizeAndTextGrowsWithTheWindow) {
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+
+    ImGuiIO& io = ImGui::GetIO();
+    ASSERT_GE(io.Fonts->Fonts.Size, 1);
+    EXPECT_NE(std::string::npos, std::string(io.Fonts->Fonts[0]->GetDebugName()).find("Open Sans"));
+    EXPECT_TRUE(io.Fonts->Fonts[0]->IsGlyphInFont(0x2014)) << "the em dash used in UI text";
+    EXPECT_FLOAT_EQ(KioskUI::kBaseFontSize, ImGui::GetStyle().FontSizeBase);
+
+    const ImVec2 sizes[4] = {ImVec2(640.0f, 480.0f), ImVec2(1280.0f, 720.0f), ImVec2(1920.0f, 1080.0f),
+                             ImVec2(3840.0f, 2160.0f)};
+    const float scales[4] = {1.0f, 1.0f, 1.5f, 3.0f};
+    const KioskHubTab tabs[6] = {KioskHubTab::GAMES, KioskHubTab::APPLICATIONS, KioskHubTab::MACHINES,
+                                 KioskHubTab::MEDIA_POOL, KioskHubTab::NEW_MACHINE, KioskHubTab::SETTINGS};
+    float last_text_px = 0.0f;
+    for (int s = 0; s < 4; ++s) {
+        ui.SetHeadlessWindowSize(sizes[s]);
+        for (int t = 0; t < 6; ++t) {
+            ui.SetActiveTab(tabs[t]);
+            RenderShellFrames(ui, 2);
+        }
+        ui.NewFrame();
+        ui.RenderCountdownBanner(10.0f);
+        ui.RenderFrame();
+        for (int f = 0; f < 2; ++f) {
+            ui.NewFrame();
+            ui.RenderRuntimeOverlayPlaceholder();
+            ui.RenderFrame();
+        }
+
+        EXPECT_FLOAT_EQ(scales[s], ui.GetUiScale()) << sizes[s].y;
+        EXPECT_FLOAT_EQ(sizes[s].x / scales[s], io.DisplaySize.x) << "laid out in logical pixels";
+        EXPECT_FLOAT_EQ(sizes[s].y / scales[s], io.DisplaySize.y);
+        EXPECT_FLOAT_EQ(scales[s], io.DisplayFramebufferScale.y) << "rendered at the window's size";
+        // Text height on screen: the logical font size times the framebuffer scale
+        ui.NewFrame();
+        const float text_px = ImGui::GetFontSize() * io.DisplayFramebufferScale.y;
+        ui.RenderFrame();
+        EXPECT_GE(text_px, last_text_px) << sizes[s].y;
+        if (scales[s] > 1.0f) {
+            EXPECT_GT(text_px, last_text_px) << "a taller window shows bigger text";
+        }
+        last_text_px = text_px;
+    }
+    EXPECT_FLOAT_EQ(KioskUI::kBaseFontSize * 3.0f, last_text_px);
+
+    // Clearing the headless size returns to an unscaled frame for the tests that follow
+    ui.SetHeadlessWindowSize(ImVec2(0.0f, 0.0f));
+    RenderShellFrames(ui, 1);
+    EXPECT_FLOAT_EQ(1.0f, ui.GetUiScale());
+    EXPECT_FLOAT_EQ(1.0f, io.DisplayFramebufferScale.y);
+    EXPECT_FLOAT_EQ(720.0f, io.DisplaySize.y);
+    ui.SetActiveTab(KioskHubTab::GAMES);
+    mgr.Shutdown();
+    KioskDatabase::GetInstance().Close();
+}
+
+namespace {
+// The .cpp / .h files under dir and its subdirectories
+void KioskTestListSources(const std::string& dir, std::vector<std::string>& out) {
+#if defined(_WIN32)
+    WIN32_FIND_DATAA fd; // Source file names are ASCII
+    HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<std::string> subdirs;
+    do {
+        const std::string name = fd.cFileName;
+        if (name == "." || name == "..") continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            subdirs.push_back(dir + "\\" + name);
+        } else if (name.size() > 2 && (name.substr(name.size() - 2) == ".h" ||
+                                       (name.size() > 4 && name.substr(name.size() - 4) == ".cpp"))) {
+            out.push_back(dir + "\\" + name);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+#else
+    DIR* d = opendir(dir.c_str());
+    if (!d) return;
+    std::vector<std::string> subdirs;
+    while (struct dirent* e = readdir(d)) {
+        const std::string name = e->d_name;
+        if (name == "." || name == "..") continue;
+        const std::string path = dir + "/" + name;
+        struct stat st;
+        if (stat(path.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            subdirs.push_back(path);
+        } else if (name.size() > 2 && (name.substr(name.size() - 2) == ".h" ||
+                                       (name.size() > 4 && name.substr(name.size() - 4) == ".cpp"))) {
+            out.push_back(path);
+        }
+    }
+    closedir(d);
+#endif
+    for (const std::string& sub : subdirs) KioskTestListSources(sub, out);
+}
+
+// Code points above ASCII in the string literals of one source line (UTF-8 text and \x / \u
+// escapes; // comments skipped)
+void KioskTestLiteralCodePoints(const std::string& line, std::vector<unsigned int>& out) {
+    std::string bytes;
+    bool in_str = false;
+    for (size_t i = 0; i < line.size(); ++i) {
+        const char c = line[i];
+        if (!in_str) {
+            if (c == '/' && i + 1 < line.size() && line[i + 1] == '/') break;
+            if (c == '\'' && i + 2 < line.size()) { // Skip char literals such as '"'
+                const size_t close = line.find('\'', i + (line[i + 1] == '\\' ? 3 : 2));
+                if (close != std::string::npos && close - i <= 4) { i = close; continue; }
+            }
+            if (c == '"') in_str = true;
+            continue;
+        }
+        if (c == '"') { in_str = false; continue; }
+        if (c == '\\' && i + 1 < line.size()) {
+            const char n = line[++i];
+            if (n == 'x') {
+                unsigned int v = 0;
+                while (i + 1 < line.size() && std::isxdigit(static_cast<unsigned char>(line[i + 1]))) {
+                    v = v * 16 + static_cast<unsigned int>(std::stoi(std::string(1, line[++i]), nullptr, 16));
+                }
+                bytes.push_back(static_cast<char>(v & 0xFF));
+            } else if (n == 'u' && i + 4 < line.size()) {
+                out.push_back(static_cast<unsigned int>(std::stoul(line.substr(i + 1, 4), nullptr, 16)));
+                i += 4;
+            }
+            continue;
+        }
+        bytes.push_back(c);
+    }
+    for (size_t i = 0; i < bytes.size();) {
+        const unsigned char b = static_cast<unsigned char>(bytes[i]);
+        unsigned int cp = b;
+        size_t len = 1;
+        if (b >= 0xF0) { cp = b & 0x07u; len = 4; }
+        else if (b >= 0xE0) { cp = b & 0x0Fu; len = 3; }
+        else if (b >= 0xC0) { cp = b & 0x1Fu; len = 2; }
+        for (size_t k = 1; k < len && i + k < bytes.size(); ++k) {
+            cp = (cp << 6) | (static_cast<unsigned char>(bytes[i + k]) & 0x3Fu);
+        }
+        if (cp > 0x7F) out.push_back(cp);
+        i += len;
+    }
+}
+} // anonymous namespace
+
+// Every character outside ASCII in the UI's string literals is one the embedded font can draw
+// (before Part E the em dash rendered as '?')
+TEST(KioskReadabilityTest, UiStringsUseOnlyCharactersTheFontHas) {
+    // The sources sit beside the test binary's build tree: bin/x64/<config>/dosbox-x.exe on
+    // Windows, src/dosbox-x on Linux. __FILE__ is absolute with MSVC, relative to src/debug with
+    // GCC; the runner's working directory can be anywhere.
+    std::string here = __FILE__;
+    size_t slash = here.find_last_of("/\\");
+    here = slash == std::string::npos ? std::string(".") : here.substr(0, slash);
+    std::string exe_dir = ".";
+#if defined(_WIN32)
+    char exe_buf[MAX_PATH] = {0};
+    if (GetModuleFileNameA(NULL, exe_buf, MAX_PATH) > 0) exe_dir = exe_buf;
+#else
+    char exe_buf[4096] = {0};
+    if (readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1) > 0) exe_dir = exe_buf;
+#endif
+    slash = exe_dir.find_last_of("/\\");
+    exe_dir = slash == std::string::npos ? std::string(".") : exe_dir.substr(0, slash);
+    const std::string candidates[5] = {here + "/../src/kiosk/ui", exe_dir + "/kiosk/ui",
+                                       exe_dir + "/../../../src/kiosk/ui", "src/kiosk/ui", "../src/kiosk/ui"};
+    std::vector<std::string> files;
+    std::string ui_dir;
+    for (int c = 0; c < 5 && files.empty(); ++c) {
+        KioskTestListSources(candidates[c], files);
+        ui_dir = candidates[c];
+    }
+    ASSERT_GE(files.size(), 5u) << "src/kiosk/ui not found from " << here << " or " << exe_dir;
+
+    KioskUI& ui = KioskUI::GetInstance();
+    const bool ui_was_initialized = ui.IsInitialized();
+    ASSERT_TRUE(ui.InitializeContext());
+    ui.NewFrame(); // Builds the atlas
+    ui.RenderFrame();
+    ImFont* font = ImGui::GetIO().Fonts->Fonts[0];
+    int checked = 0;
+    for (const std::string& path : files) {
+        if (path.find("font_open_sans.h") != std::string::npos) continue; // The font data itself
+        std::ifstream in(path.c_str(), std::ios::binary);
+        std::string line;
+        int line_no = 0;
+        while (std::getline(in, line)) {
+            ++line_no;
+            std::vector<unsigned int> cps;
+            KioskTestLiteralCodePoints(line, cps);
+            for (unsigned int cp : cps) {
+                ++checked;
+                EXPECT_TRUE(cp <= 0xFFFF && font->IsGlyphInFont(static_cast<ImWchar>(cp)))
+                    << path << ":" << line_no << " uses U+" << std::hex << cp << ", which the UI font lacks";
+            }
+        }
+    }
+    EXPECT_GE(checked, 1) << "the scan found the em dashes in " << ui_dir;
     if (!ui_was_initialized) ui.Shutdown();
 }
 

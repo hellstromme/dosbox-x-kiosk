@@ -17,6 +17,7 @@ libkiosk_a_SOURCES = kiosk_main.cpp kiosk_main.h kiosk_types.h kiosk_frontend.h 
                      ui/view_disk_caddy.cpp ui/view_disk_caddy.h \
                      ui/runtime_overlay.cpp ui/runtime_overlay.h \
                      ui/confirm_modal.cpp ui/confirm_modal.h \
+                     ui/font_open_sans.h \
                      emu_bridge/kiosk_media_bridge.cpp emu_bridge/kiosk_media_bridge.h \
                      machine/archetypes.cpp machine/archetypes.h \
                      machine/config_synthesizer.cpp machine/config_synthesizer.h \

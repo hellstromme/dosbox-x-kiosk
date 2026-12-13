@@ -3092,6 +3092,9 @@
     <ClInclude Include="..\src\kiosk\ui\confirm_modal.h">
       <Filter>Sources\kiosk\ui</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\kiosk\ui\font_open_sans.h">
+      <Filter>Sources\kiosk\ui</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\src\winres.rc">
