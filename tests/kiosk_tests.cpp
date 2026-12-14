@@ -6322,7 +6322,9 @@ TEST(KioskOnScreenKeyboardTest, EditsACopyWithinTheBufferSize) {
 
 namespace {
 // One headless frame with a single kiosk text field (inside a modal dialog when in_dialog);
-// focus puts ImGui's nav cursor on it. Returns what the wrapper returned.
+// focus puts ImGui's nav cursor on it. The dialog is opened only on a focus (setup) frame, so a
+// dialog that something closed stays closed in the frames under test. Returns what the wrapper
+// returned.
 bool KioskTestTextFieldFrame(KioskUI& ui, char* buf, size_t buf_size, bool draw_field, bool focus,
                              ImGuiID& out_id, bool in_dialog = false) {
     ui.NewFrame();
@@ -6332,7 +6334,7 @@ bool KioskTestTextFieldFrame(KioskUI& ui, char* buf, size_t buf_size, bool draw_
     ImGui::Begin("##KioskOskTest", nullptr, ImGuiWindowFlags_NoSavedSettings);
     bool dialog_drawn = false;
     if (in_dialog) {
-        if (!ImGui::IsPopupOpen("Edit###KioskOskTestDialog")) ImGui::OpenPopup("Edit###KioskOskTestDialog");
+        if (focus && !ImGui::IsPopupOpen("Edit###KioskOskTestDialog")) ImGui::OpenPopup("Edit###KioskOskTestDialog");
         dialog_drawn = ImGui::BeginPopupModal("Edit###KioskOskTestDialog", nullptr, ImGuiWindowFlags_NoSavedSettings);
     }
     if (draw_field && (!in_dialog || dialog_drawn)) {
