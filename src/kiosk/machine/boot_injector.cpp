@@ -326,15 +326,20 @@ bool BootInjector::EnsureOneTimeAutoexecHook(const std::string& hdd_or_autoexec_
     return true;
 }
 
-std::string BootInjector::SynthesizeKioskGoBat(
-    const MachineRecord& /*machine*/, // The item's launch_mechanism alone selects DOS vs Windows
-    const CatalogItemRecord& item
-) const {
-    std::ostringstream ss;
-    ss << "@ECHO OFF\r\n"
-       << "CLS\r\n";
+namespace {
 
-    // Parse optional leading drive letter (e.g., "C:\GAMES\DOOM2" or "D:\")
+// A catalog item's launch fields after validation: drive, directory, executable and arguments.
+struct GuestLaunch {
+    char drive_letter = 'C';
+    std::string work_dir;   // Backslash form, without the drive prefix; may be empty
+    std::string exe;        // Quoted when it contains a space
+    std::string arguments;
+};
+
+// Splits the working directory's drive off and validates every field. Fields may come from
+// imported (untrusted) metadata: never let them inject batch lines, %expansion%, redirection or
+// extra commands into the guest's batch files.
+bool ResolveGuestLaunch(const CatalogItemRecord& item, GuestLaunch& out) {
     std::string work_dir = TrimWhitespace(item.guest_working_dir);
     char drive_letter = 'C';
     if (work_dir.size() >= 2 &&
@@ -343,23 +348,63 @@ std::string BootInjector::SynthesizeKioskGoBat(
         drive_letter = static_cast<char>(std::toupper(static_cast<unsigned char>(work_dir[0])));
         work_dir = work_dir.substr(2);
     }
-
     for (size_t i = 0; i < work_dir.size(); ++i) {
         if (work_dir[i] == '/') work_dir[i] = '\\';
     }
 
-    // Fields may come from imported (untrusted) metadata: never let them inject batch lines,
-    // %expansion%, redirection or extra commands into the guest's B:\KIOSKGO.BAT.
-    const std::string exe_raw = TrimWhitespace(item.guest_executable);
+    std::string exe = TrimWhitespace(item.guest_executable);
     std::string dir_check = work_dir;
     if (dir_check.size() >= 2 && dir_check.front() == '"' && dir_check.back() == '"') {
         dir_check = dir_check.substr(1, dir_check.size() - 2);
     }
     if (!std::isalpha(static_cast<unsigned char>(drive_letter)) ||
         !ConfigSynthesizer::IsSafeGuestDosPath(dir_check) ||
-        !ConfigSynthesizer::IsSafeGuestExecutable(exe_raw) ||
+        !ConfigSynthesizer::IsSafeGuestExecutable(exe) ||
         !ConfigSynthesizer::IsSafeGuestArguments(item.guest_arguments)) {
         LOG_MSG("KIOSK: Rejected unsafe launch command for item %s in KIOSKGO.BAT", item.id.c_str());
+        return false;
+    }
+
+    if (exe.find(' ') != std::string::npos && !exe.empty() && exe.front() != '"') {
+        exe = "\"" + exe + "\"";
+    }
+    out.drive_letter = drive_letter;
+    out.work_dir = work_dir;
+    out.exe = exe;
+    out.arguments = item.guest_arguments;
+    return true;
+}
+
+// Emits "<drive>:" and "CD <dir>" (quoting a directory that contains a space).
+void AppendChangeDirectory(std::ostringstream& ss, const GuestLaunch& launch) {
+    ss << launch.drive_letter << ":\r\n";
+    if (!launch.work_dir.empty()) {
+        if (launch.work_dir.find(' ') != std::string::npos && launch.work_dir.front() != '"') {
+            ss << "CD \"" << launch.work_dir << "\"\r\n";
+        } else {
+            ss << "CD " << launch.work_dir << "\r\n";
+        }
+    }
+}
+
+// Win9x titles on a returning launch go through B:\KIOSKWIN.BAT so Windows can be shut down
+// when the program exits (plain "WIN.COM <exe>" leaves Windows on its desktop).
+bool UsesWin9xExitWrapper(const CatalogItemRecord& item) {
+    return item.launch_mechanism == LaunchMechanism::WIN9X_RUNONCE_HOOK && item.return_on_exit;
+}
+
+} // namespace
+
+std::string BootInjector::SynthesizeKioskGoBat(
+    const MachineRecord& /*machine*/, // The item's launch_mechanism alone selects DOS vs Windows
+    const CatalogItemRecord& item
+) const {
+    std::ostringstream ss;
+    ss << "@ECHO OFF\r\n"
+       << "CLS\r\n";
+
+    GuestLaunch launch;
+    if (!ResolveGuestLaunch(item, launch)) {
         ss << "ECHO Kiosk: launch command rejected (unsafe characters).\r\n";
         if (item.return_on_exit) {
             ss << "B:\\KIOSKEXT.COM\r\n";
@@ -367,30 +412,25 @@ std::string BootInjector::SynthesizeKioskGoBat(
         return ss.str();
     }
 
-    ss << drive_letter << ":\r\n";
-    if (!work_dir.empty()) {
-        if (work_dir.find(' ') != std::string::npos && work_dir.front() != '"') {
-            ss << "CD \"" << work_dir << "\"\r\n";
-        } else {
-            ss << "CD " << work_dir << "\r\n";
-        }
+    if (UsesWin9xExitWrapper(item)) {
+        // Windows runs the wrapper, which starts the program, waits for it and powers the guest off.
+        ss << "C:\\WINDOWS\\WIN.COM B:\\KIOSKWIN.BAT\r\n"
+           << "B:\\KIOSKEXT.COM\r\n"; // Reached only if Windows exits to DOS without the APM trap
+        return ss.str();
     }
 
-    std::string exe_str = TrimWhitespace(item.guest_executable);
-    if (exe_str.find(' ') != std::string::npos && !exe_str.empty() && exe_str.front() != '"') {
-        exe_str = "\"" + exe_str + "\"";
-    }
+    AppendChangeDirectory(ss, launch);
 
     if (IsWindowsLaunchMechanism(item.launch_mechanism)) {
-        ss << "C:\\WINDOWS\\WIN.COM " << exe_str;
-    } else if (ConfigSynthesizer::IsBatchExecutable(exe_str)) {
-        ss << "CALL " << exe_str; // Or DOS chains to it and never runs B:\KIOSKEXT.COM below
+        ss << "C:\\WINDOWS\\WIN.COM " << launch.exe;
+    } else if (ConfigSynthesizer::IsBatchExecutable(launch.exe)) {
+        ss << "CALL " << launch.exe; // Or DOS chains to it and never runs B:\KIOSKEXT.COM below
     } else {
-        ss << exe_str;
+        ss << launch.exe;
     }
 
-    if (!item.guest_arguments.empty()) {
-        ss << " " << item.guest_arguments;
+    if (!launch.arguments.empty()) {
+        ss << " " << launch.arguments;
     }
     ss << "\r\n";
 
@@ -398,6 +438,27 @@ std::string BootInjector::SynthesizeKioskGoBat(
         ss << "B:\\KIOSKEXT.COM\r\n";
     }
 
+    return ss.str();
+}
+
+std::string BootInjector::SynthesizeKioskWinBat(const CatalogItemRecord& item) const {
+    GuestLaunch launch;
+    if (!UsesWin9xExitWrapper(item) || !ResolveGuestLaunch(item, launch)) {
+        return std::string();
+    }
+
+    // Runs inside a Windows 9x DOS box. START /W blocks until the program (and a launcher that
+    // hands off to it) ends; SHExitWindowsEx 1 then shuts Windows down, which on APM guests
+    // powers the machine off and so reaches the kiosk's shutdown trap.
+    std::ostringstream ss;
+    ss << "@ECHO OFF\r\n";
+    AppendChangeDirectory(ss, launch);
+    ss << "START /W " << launch.exe;
+    if (!launch.arguments.empty()) {
+        ss << " " << launch.arguments;
+    }
+    ss << "\r\n"
+       << "RUNDLL32.EXE SHELL32.DLL,SHExitWindowsEx 1\r\n";
     return ss.str();
 }
 
@@ -546,6 +607,14 @@ bool BootInjector::BuildDispatchVolume(
     std::vector<DispatchFileEntry> entries;
     entries.push_back(bat_entry);
     entries.push_back(com_entry);
+
+    const std::string kioskwin_str = SynthesizeKioskWinBat(item);
+    if (!kioskwin_str.empty()) {
+        DispatchFileEntry win_entry;
+        win_entry.filename_8_3 = "KIOSKWIN.BAT";
+        win_entry.data.assign(kioskwin_str.begin(), kioskwin_str.end());
+        entries.push_back(win_entry);
+    }
 
     std::vector<uint8_t> image_bytes;
     if (!BuildFat12ImageInMemory(entries, image_bytes)) {

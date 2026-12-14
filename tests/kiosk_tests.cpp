@@ -3742,8 +3742,44 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
     std::string bat_win9x = BootInjector::GetInstance().SynthesizeKioskGoBat(m, win9x_game);
     EXPECT_NE(std::string::npos, bat_win9x.find("C:\r\n"));
     EXPECT_NE(std::string::npos, bat_win9x.find("CD \"\\Program Files\\Valve\\Half-Life\"\r\n"));
-    EXPECT_NE(std::string::npos, bat_win9x.find("C:\\WINDOWS\\WIN.COM HL.EXE -console -game cstrike\r\n"));
+    // A returning Win9x launch runs through the wrapper, which waits for the program and shuts down
+    EXPECT_NE(std::string::npos, bat_win9x.find("C:\\WINDOWS\\WIN.COM B:\\KIOSKWIN.BAT\r\n"));
+    EXPECT_EQ(std::string::npos, bat_win9x.find("HL.EXE"));
     EXPECT_NE(std::string::npos, bat_win9x.find("B:\\KIOSKEXT.COM\r\n"));
+
+    const std::string win_bat = BootInjector::GetInstance().SynthesizeKioskWinBat(win9x_game);
+    EXPECT_NE(std::string::npos, win_bat.find("C:\r\nCD \"\\Program Files\\Valve\\Half-Life\"\r\n"));
+    const size_t start_pos = win_bat.find("START /W HL.EXE -console -game cstrike\r\n");
+    const size_t exit_pos = win_bat.find("RUNDLL32.EXE SHELL32.DLL,SHExitWindowsEx 1\r\n");
+    ASSERT_NE(std::string::npos, start_pos);
+    ASSERT_NE(std::string::npos, exit_pos);
+    EXPECT_LT(start_pos, exit_pos);
+
+    // Without return_on_exit Windows is left running the program, as before
+    CatalogItemRecord win9x_stay = win9x_game;
+    win9x_stay.return_on_exit = false;
+    EXPECT_NE(std::string::npos, BootInjector::GetInstance().SynthesizeKioskGoBat(m, win9x_stay)
+                                     .find("C:\\WINDOWS\\WIN.COM HL.EXE -console -game cstrike\r\n"));
+    EXPECT_TRUE(BootInjector::GetInstance().SynthesizeKioskWinBat(win9x_stay).empty());
+
+    // Unsafe fields never reach the wrapper
+    CatalogItemRecord win9x_bad = win9x_game;
+    win9x_bad.guest_arguments = "& del C:\\*.*";
+    EXPECT_TRUE(BootInjector::GetInstance().SynthesizeKioskWinBat(win9x_bad).empty());
+
+    // The dispatch floppy carries the wrapper only for a returning Win9x launch
+    const std::string win_img = KioskHost::GetSessionDispatchImagePath() + ".win9x_test.img";
+    ASSERT_TRUE(BootInjector::GetInstance().BuildDispatchVolume(win_img, m, win9x_game));
+    std::vector<uint8_t> win_img_bytes;
+    {
+        KioskTestIfstream ifs(win_img.c_str(), std::ios::binary);
+        ASSERT_TRUE(ifs.is_open());
+        win_img_bytes.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    }
+    std::vector<uint8_t> wrapper_bytes;
+    ASSERT_TRUE(BootInjector::GetInstance().ReadFileFromFat12Image(win_img_bytes, "KIOSKWIN.BAT", wrapper_bytes));
+    EXPECT_EQ(win_bat, std::string(wrapper_bytes.begin(), wrapper_bytes.end()));
+    KioskTestRemove(win_img.c_str());
 
     // 2. WIN3X_PROGMAN_HOOK also launches through WIN.COM; no return hook when return_on_exit is off
     CatalogItemRecord win3x_app;

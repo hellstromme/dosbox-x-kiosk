@@ -35,6 +35,10 @@ public:
         const CatalogItemRecord& item
     ) const;
 
+    // Synthesizes B:\KIOSKWIN.BAT for a returning Win9x launch (empty otherwise): runs the program
+    // with START /W, then shuts Windows down through APM so the kiosk regains control.
+    std::string SynthesizeKioskWinBat(const CatalogItemRecord& item) const;
+
     // Builds a complete 1.44MB (1,474,560-byte) FAT12 floppy image in memory
     // containing the provided root directory files (up to 223 entries).
     bool BuildFat12ImageInMemory(
