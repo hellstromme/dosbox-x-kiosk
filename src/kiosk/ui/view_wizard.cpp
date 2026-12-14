@@ -1107,9 +1107,10 @@ void ViewWizard::Render() {
         if (ImGui::Button("Create Machine", ImVec2(155.0f, 34.0f))) {
             std::string new_id, err;
             if (CommitMachine(new_id, err)) {
-                KioskUI::GetInstance().ShowToast("Created machine '" + m_draft.display_name + "'" +
-                                                    (m_create_warning.empty() ? std::string() : ". " + m_create_warning),
-                                                 m_create_warning.empty() ? 3.0f : 8.0f);
+                KioskUI::GetInstance().ShowToast(
+                    m_create_warning.empty() ? "Created machine '" + m_draft.display_name + "'"
+                                             : m_create_warning + " (machine '" + m_draft.display_name + "' created)",
+                    m_create_warning.empty() ? 3.0f : 8.0f); // The notice first: a long name is what gets clipped
                 Reset();
                 KioskUI::GetInstance().SetActiveTab(KioskHubTab::MACHINES);
             }
