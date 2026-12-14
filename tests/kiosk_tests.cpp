@@ -6711,6 +6711,11 @@ TEST(KioskFilePickerTest, ApplianceRootsKeepThePickerInside) {
 #if !defined(_WIN32)
     ASSERT_EQ(0, symlink(outside.c_str(), (root + "/escape").c_str()));
     EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots(root + "/escape", roots)) << "a symlink out does not count";
+    // A backslash is part of a POSIX name: "esc\dir" is one symlink, not esc/dir
+    ASSERT_EQ(0, symlink(outside.c_str(), (root + "/esc\\dir").c_str()));
+    EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots(root + "/esc\\dir", roots));
+    EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots(root + "/missing/../../outside", roots))
+        << "a path that does not resolve is not inside";
 #endif
 
     ViewCarousel& carousel = ViewCarousel::GetInstance();

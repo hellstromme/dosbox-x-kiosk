@@ -197,18 +197,23 @@ std::vector<std::string> ViewCarousel::FilePickerRootsFor(KioskHostProfile profi
 }
 
 namespace {
-// The path with symlinks and ".." resolved where it exists; else its normalized text
+// The path the picker would open, with symlinks and ".." resolved; "" when it cannot be
+// resolved (it does not exist), which no root contains
 std::string PickerCanonicalPath(const std::string& path) {
-    std::string norm = PickerNormalizeDir(path);
 #if defined(_WIN32)
+    std::string norm = PickerNormalizeDir(path);
     wchar_t full[1024];
     const DWORD n = GetFullPathNameW(PickerUtf8ToWide(norm).c_str(), 1024, full, nullptr);
     if (n > 0 && n < 1024) norm = PickerNormalizeDir(PickerWideToUtf8(std::wstring(full, n)));
     return ToLowerCopy(norm);
 #else
+    // The exact name the listing opens: a backslash is an ordinary character in a POSIX name
+    // (rewriting it could resolve a different, nonexistent path and fall back to plain text)
     char resolved[PATH_MAX];
-    if (realpath(norm.c_str(), resolved) != nullptr) return PickerNormalizeDir(resolved);
-    return norm;
+    if (path.empty() || realpath(path.c_str(), resolved) == nullptr) return std::string();
+    std::string out(resolved);
+    while (out.size() > 1 && out[out.size() - 1] == '/') out.erase(out.size() - 1);
+    return out;
 #endif
 }
 } // anonymous namespace
@@ -217,6 +222,7 @@ bool ViewCarousel::FilePickerPathWithinRoots(const std::string& path, const std:
     if (roots.empty()) return true;
     if (path.empty()) return false;
     const std::string p = PickerCanonicalPath(path);
+    if (p.empty()) return false;
 #if defined(_WIN32)
     const char sep = '\\';
 #else
@@ -360,7 +366,8 @@ void ViewCarousel::ListFilePickerDirectory(const std::string& dir, FilePickerTar
             truncated = true;
         }
     };
-    auto full = [&]() { return dirs.size() >= max_entries && files.size() >= max_entries; };
+    // Folders fill the listing first: once they reach the cap, nothing read later can show
+    auto full = [&]() { return dirs.size() >= max_entries; };
     auto finish = [&]() {
         out.swap(dirs);
         for (size_t i = 0; i < files.size(); ++i) {

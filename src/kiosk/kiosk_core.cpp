@@ -21,8 +21,8 @@ KioskCore::~KioskCore() {
     // Before any member is destroyed: nothing may run against the library service or database
     // once they start going away. As at any static teardown, a running job finishes and queued
     // jobs are discarded.
+    m_jobs.StopAndJoin(/*keep_must_finish_jobs=*/false); // Before the USB bridge: a job may inspect USB media
     m_usb.Shutdown();
-    m_jobs.StopAndJoin(/*keep_must_finish_jobs=*/false);
 }
 
 // The process-wide subsystems live in the process-wide core
