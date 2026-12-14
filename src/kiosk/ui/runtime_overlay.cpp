@@ -4,6 +4,7 @@
 
 #include "runtime_overlay.h"
 #include "kiosk_ui.h"
+#include "ui_label.h"
 #include "../kiosk_main.h"
 #include "../kiosk_db.h"
 #include "../kiosk_host.h"
@@ -936,14 +937,18 @@ void RuntimeOverlay::RenderGlobalMediaPoolDrawer() {
             }
         }
 
-        auto render_pool_group = [&](const std::string& grp_name, const std::vector<size_t>& indices) {
+        // IDs from the stored group key ("" for the synthetic "Ungrouped"), never the shown name
+        auto render_pool_group = [&](const std::string& grp_name, const std::string& grp_key,
+                                     const std::vector<size_t>& indices) {
             if (indices.empty()) return;
-            char hdr[192];
-            snprintf(hdr, sizeof(hdr), "%s (%u)###ovl_pool_%s",
-                          grp_name.c_str(),
-                          static_cast<unsigned int>(indices.size()),
-                          grp_name.c_str());
-            if (!ImGui::CollapsingHeader(hdr, ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::PushID(grp_key.empty() ? "ovl_ungrouped" : "ovl_group");
+            ImGui::PushID(grp_key.c_str());
+            const std::string hdr = KioskDisplayText(grp_name + " (" + std::to_string(indices.size()) + ")") +
+                                    "###ovl_pool";
+            const bool open = ImGui::CollapsingHeader(hdr.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+            ImGui::PopID();
+            ImGui::PopID();
+            if (!open) {
                 return;
             }
             for (size_t k = 0; k < indices.size(); ++k) {
@@ -982,9 +987,9 @@ void RuntimeOverlay::RenderGlobalMediaPoolDrawer() {
 
         for (std::map<std::string, std::vector<size_t> >::const_iterator it = grouped.begin();
              it != grouped.end(); ++it) {
-            render_pool_group(it->first, it->second);
+            render_pool_group(it->first, it->first, it->second);
         }
-        render_pool_group("Ungrouped", ungrouped);
+        render_pool_group("Ungrouped", "", ungrouped);
     }
 
     ImGui::EndChild();

@@ -2225,8 +2225,9 @@ bool KioskDatabase::GetMediaByPath(const std::string& file_path, MediaPoolRecord
     return found;
 }
 
-bool KioskDatabase::InsertMedia(const MediaPoolRecord& media) {
+bool KioskDatabase::InsertMedia(const MediaPoolRecord& media, bool* out_already_exists) {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (out_already_exists) *out_already_exists = false;
     if (!m_db || TxLostInternal() || media.id.empty() || media.file_path.empty()) return false;
 
     const char* sql = "INSERT INTO media_pool (id, file_path, file_sha1, media_type, physical_style, "
@@ -2250,8 +2251,13 @@ bool KioskDatabase::InsertMedia(const MediaPoolRecord& media) {
     sqlite3_bind_text(stmt, 13, media.media_group.c_str(), -1, SQLITE_TRANSIENT);
 
     int rc = sqlite3_step(stmt);
+    const int ext_rc = sqlite3_extended_errcode(m_db);
     sqlite3_finalize(stmt);
     if (rc == SQLITE_DONE) { NotifyChanged(); return true; }
+    // file_path is UNIQUE and the id derives from it; any other failure (a CHECK, a full disk) is not "already there"
+    if (out_already_exists && (ext_rc == SQLITE_CONSTRAINT_UNIQUE || ext_rc == SQLITE_CONSTRAINT_PRIMARYKEY)) {
+        *out_already_exists = true;
+    }
     return false;
 }
 

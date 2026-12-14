@@ -472,7 +472,7 @@ bool ViewCarousel::StartMediaBatchAdd(const std::vector<std::string>& paths, con
             ~ClearOnExit() { r->store(0); }
         } clear_on_exit{remaining};
         try {
-            int added = 0, already = 0, failed = 0;
+            int added = 0, already = 0, failed = 0, not_saved = 0;
             for (size_t i = 0; i < paths.size(); ++i) {
                 if (jobs.IsStopping()) return; // Shutting down: what is added stays, the rest waits
                 remaining->store(static_cast<int>(paths.size() - i));
@@ -480,9 +480,10 @@ bool ViewCarousel::StartMediaBatchAdd(const std::vector<std::string>& paths, con
                 const MediaAddStatus st = AddMediaFileToPool(db, usb, paths[i], label, media_group);
                 if (st == MediaAddStatus::ADDED) ++added;
                 else if (st == MediaAddStatus::ALREADY_EXISTS) ++already;
+                else if (st == MediaAddStatus::NOT_SAVED) ++not_saved;
                 else ++failed;
             }
-            KioskNotices::Post(DescribeMediaBatchAdd(added, already, failed, paths.size()));
+            KioskNotices::Post(DescribeMediaBatchAdd(added, already, failed, paths.size(), not_saved));
         } catch (...) {
             KioskNotices::Post("Adding the disk images stopped with an error.");
         }

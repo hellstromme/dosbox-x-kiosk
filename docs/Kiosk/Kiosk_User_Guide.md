@@ -238,7 +238,7 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
 5. Launch an imported game whose title or folder contains unusual characters. The launch either works or is refused with a message; it never runs a mangled command.
 
 ### Phase 8: USB media, Safe Eject and exiting
-1. **USB media:** plug in a USB stick (or insert a CD) with disk images on it. A toast announces the volume. **Media Pool** lists it under **Removable USB / Optical Drives**, and its images join the pool with a **USB** badge; **Import USB Archive** imports an archive straight from the stick. On Windows the kiosk watches removable and CD-ROM drive letters only: a USB hard disk or SSD that Windows reports as a fixed disk is not detected.
+1. **USB media:** plug in a USB stick (or insert a CD) with disk images on it. A toast announces the volume. **Media Pool** lists it under **Removable USB / Optical Drives**, and its images join the pool with a **USB** badge; **Import USB Archive** imports an archive straight from the stick; with several archives on the sticks, the import dialog's **On USB** list picks which one. On Windows the kiosk watches removable and CD-ROM drive letters only: a USB hard disk or SSD that Windows reports as a fixed disk is not detected.
 2. **Use from the stick:** bind an image from the stick to a caddy and launch it.
 3. **Safe Eject:** in **Media Pool**, press **Safe Eject** for the volume. When the OS confirms, a toast says *"Removable drive '<label>' disconnected."* and its images leave the pool. With a file on the stick open elsewhere, the eject fails and says so.
 4. **Unplug without ejecting:** pull the stick during a session; the guest drives that used it are ejected. **Rescan Drives** picks up changes made outside the kiosk.

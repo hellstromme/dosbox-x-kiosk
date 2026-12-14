@@ -8,6 +8,8 @@
 #include "../kiosk_ui.h"
 #include "../view_disk_caddy.h"
 #include "../onscreen_keyboard.h"
+#include "../ui_label.h"
+#include "../../ingest/usb_bridge.h"
 #include "../../services/library_service.h"
 #include "../../kiosk_main.h"
 #include "../../kiosk_db.h"
@@ -308,7 +310,7 @@ void ViewCarousel::RenderCaddyManagerModal() {
             const float right_btns_w = (same_group.size() > 1) ? 215.0f : 110.0f;
             const float combo_w = (std::min)(300.0f, (std::max)(120.0f, ImGui::GetContentRegionAvail().x - right_btns_w));
             ImGui::SetNextItemWidth(combo_w);
-            if (ImGui::BeginCombo("Media", chosen_display.c_str())) {
+            if (ImGui::BeginCombo("Media", KioskDisplayText(chosen_display).c_str())) {
                 for (size_t i = 0; i < compatible.size(); ++i) {
                     ImGui::PushID(static_cast<int>(i));
                     const bool is_sel = (static_cast<int>(i) == m_caddy_modal_selected_media);
@@ -316,7 +318,7 @@ void ViewCarousel::RenderCaddyManagerModal() {
                     if (!compatible[i]->label_subtitle.empty()) {
                         item_lbl += "  (" + compatible[i]->label_subtitle + ")";
                     }
-                    if (ImGui::Selectable(item_lbl.c_str(), is_sel)) {
+                    if (ImGui::Selectable(KioskDisplayText(item_lbl).c_str(), is_sel)) {
                         m_caddy_modal_selected_media = static_cast<int>(i);
                     }
                     ImGui::PopID();
@@ -605,6 +607,37 @@ bool ViewCarousel::ConfirmDeleteModal() {
     return true;
 }
 
+void ViewCarousel::OpenImportModal(const std::string& item_type) {
+    m_show_file_picker = false;
+    m_import_usb_choices.clear(); // Only "Import USB Archive (N)" lists the sticks' archives
+    m_show_import_modal = true;
+    m_import_item_type = item_type;
+    m_import_status_msg.clear();
+}
+
+void ViewCarousel::OpenUsbArchiveImport(const std::vector<UsbArchiveCandidate>& archives) {
+    OpenImportModal("GAME");
+    for (size_t i = 0; i < archives.size(); ++i) {
+        ImportUsbChoice c;
+        c.path = archives[i].file_path;
+        c.label = archives[i].display_name;
+        if (c.label.empty()) {
+            const size_t slash = c.path.find_last_of("\\/");
+            c.label = (slash == std::string::npos) ? c.path : c.path.substr(slash + 1);
+        }
+        m_import_usb_choices.push_back(c);
+    }
+    std::snprintf(m_import_path_buf, sizeof(m_import_path_buf), "%s",
+                  m_import_usb_choices.empty() ? "" : m_import_usb_choices[0].path.c_str());
+}
+
+bool ViewCarousel::SelectImportUsbChoice(size_t index) {
+    if (index >= m_import_usb_choices.size()) return false;
+    std::snprintf(m_import_path_buf, sizeof(m_import_path_buf), "%s", m_import_usb_choices[index].path.c_str());
+    m_import_status_msg.clear();
+    return true;
+}
+
 void ViewCarousel::RenderImportArchiveModal() {
     static const char* kImportPopupId = "Import GOG / Steam Archive###KioskImportModal";
     if (m_show_import_modal && !ImGui::IsPopupOpen(kImportPopupId)) {
@@ -614,7 +647,8 @@ void ViewCarousel::RenderImportArchiveModal() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     if (vp) {
         const float mw = (std::min)(560.0f, (std::max)(340.0f, vp->WorkSize.x - 24.0f));
-        const float mh = (std::min)(370.0f, (std::max)(280.0f, vp->WorkSize.y - 24.0f));
+        const float want_h = (m_import_usb_choices.size() > 1) ? 410.0f : 370.0f; // + the USB chooser row
+        const float mh = (std::min)(want_h, (std::max)(280.0f, vp->WorkSize.y - 24.0f));
         ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(mw, mh), ImGuiCond_Always);
     }
@@ -640,6 +674,29 @@ void ViewCarousel::RenderImportArchiveModal() {
         ImGui::SameLine();
         if (ImGui::Button("Browse...##ImportBrowse", ImVec2(browse_w, 0.0f))) {
             OpenFilePicker(m_import_path_buf, FilePickerTarget::IMPORT_ARCHIVE);
+        }
+        if (m_import_usb_choices.size() > 1) {
+            // Opened from "Import USB Archive (N)": any of the archives found on the sticks
+            const std::string cur(m_import_path_buf);
+            std::string preview = "Choose an archive...";
+            for (size_t i = 0; i < m_import_usb_choices.size(); ++i) {
+                if (m_import_usb_choices[i].path == cur) preview = m_import_usb_choices[i].label;
+            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("On USB:");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##ImportUsbChoice", KioskDisplayText(preview).c_str())) {
+                for (size_t i = 0; i < m_import_usb_choices.size(); ++i) {
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::Selectable(KioskDisplayText(m_import_usb_choices[i].label).c_str(),
+                                          m_import_usb_choices[i].path == cur)) {
+                        SelectImportUsbChoice(i);
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
         }
         ImGui::Spacing();
 
@@ -688,10 +745,12 @@ void ViewCarousel::RenderImportArchiveModal() {
                     m_import_target_machine_idx = 0;
                 }
                 ImGui::SetNextItemWidth(300.0f);
-                if (ImGui::BeginCombo("Target Machine", hdd_machines[static_cast<size_t>(m_import_target_machine_idx)].display_name.c_str())) {
+                if (ImGui::BeginCombo("Target Machine",
+                                      KioskDisplayText(hdd_machines[static_cast<size_t>(m_import_target_machine_idx)].display_name).c_str())) {
                     for (size_t i = 0; i < hdd_machines.size(); ++i) {
                         ImGui::PushID(static_cast<int>(i));
-                        if (ImGui::Selectable(hdd_machines[i].display_name.c_str(), static_cast<int>(i) == m_import_target_machine_idx)) {
+                        if (ImGui::Selectable(KioskDisplayText(hdd_machines[i].display_name).c_str(),
+                                              static_cast<int>(i) == m_import_target_machine_idx)) {
                             m_import_target_machine_idx = static_cast<int>(i);
                         }
                         ImGui::PopID();

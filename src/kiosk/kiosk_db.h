@@ -169,7 +169,8 @@ public:
     std::vector<MediaPoolRecord> GetAllMedia();
     bool GetMedia(const std::string& id, MediaPoolRecord& out_media);
     bool GetMediaByPath(const std::string& file_path, MediaPoolRecord& out_media);
-    bool InsertMedia(const MediaPoolRecord& media);
+    // out_already_exists (optional): set when the failure is the path or id already being in the pool
+    bool InsertMedia(const MediaPoolRecord& media, bool* out_already_exists = nullptr);
     bool UpdateMedia(const MediaPoolRecord& media);
     // Also removes the caddy bindings that use it (see CountCaddiesUsingMedia)
     bool DeleteMedia(const std::string& id);

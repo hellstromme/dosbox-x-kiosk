@@ -12,6 +12,7 @@
 #include "../../ingest/media_inspector.h"
 #include "carousel_internal.h"
 #include "../onscreen_keyboard.h"
+#include "../ui_label.h"
 #include "logging.h"
 #include "imgui.h"
 
@@ -62,6 +63,8 @@ void ViewCarousel::RenderMediaPoolTab() {
                 ui.ShowToast("Added '" + label + "' to Global Media Pool");
             } else if (st == MediaAddStatus::ALREADY_EXISTS) {
                 ui.ShowToast("Media already exists in Global Media Pool");
+            } else if (st == MediaAddStatus::NOT_SAVED) {
+                ui.ShowToast("Could not save the image to the Media Pool (database error).", 4.0f);
             } else {
                 ui.ShowToast("Could not inspect media file (missing or unsupported): " + path);
             }
@@ -77,10 +80,7 @@ void ViewCarousel::RenderMediaPoolTab() {
     }
     ImGui::SameLine(0.0f, 8.0f);
     if (ImGui::Button("Import GOG / Steam##MediaPool")) {
-        m_show_file_picker = false;
-        m_show_import_modal = true;
-        m_import_item_type = "GAME";
-        m_import_status_msg.clear();
+        OpenImportModal("GAME");
     }
 
     ImGui::Spacing();
@@ -124,11 +124,7 @@ void ViewCarousel::RenderMediaPoolTab() {
             snprintf(imp_lbl, sizeof(imp_lbl), "Import USB Archive (%u)##UsbImportBtn",
                      static_cast<unsigned int>(usb_archives.size()));
             if (ImGui::SmallButton(imp_lbl)) {
-                snprintf(m_import_path_buf, sizeof(m_import_path_buf), "%s", usb_archives[0].file_path.c_str());
-                m_show_file_picker = false;
-                m_show_import_modal = true;
-                m_import_item_type = "GAME";
-                m_import_status_msg.clear();
+                OpenUsbArchiveImport(usb_archives); // Several: the dialog lets the user pick one
             }
         }
         for (size_t vi = 0; vi < usb_volumes.size(); ++vi) {
@@ -199,18 +195,19 @@ void ViewCarousel::RenderMediaPoolTab() {
         const float avail_w = ImGui::GetContentRegionAvail().x;
         const int cols = (std::max)(1, static_cast<int>(avail_w / 184.0f));
 
+        // The group's IDs come from its stored key ("" for the synthetic "Ungrouped"), pushed as
+        // an ID (no label parsing); the title is shown in full. A group the user named
+        // "Ungrouped", or one with "##" in its name, keeps its own header.
         auto render_group_cards = [&](const std::string& grp_title, const std::string& raw_group_key, const std::vector<const MediaPoolRecord*>& items) {
             if (items.empty()) return;
-            char hdr[192];
-            std::snprintf(hdr, sizeof(hdr), "%s (%u image%s)###mp_grp_%s",
-                          grp_title.c_str(),
-                          static_cast<unsigned int>(items.size()),
-                          items.size() == 1 ? "" : "s",
-                          grp_title.c_str());
-            if (ImGui::CollapsingHeader(hdr, ImGuiTreeNodeFlags_DefaultOpen)) {
-                char ren_btn[96];
-                std::snprintf(ren_btn, sizeof(ren_btn), "Rename / Merge Group...##ren_%s", grp_title.c_str());
-                if (ImGui::SmallButton(ren_btn)) {
+            char count[48];
+            std::snprintf(count, sizeof(count), " (%u image%s)", static_cast<unsigned int>(items.size()),
+                          items.size() == 1 ? "" : "s");
+            ImGui::PushID(raw_group_key.empty() ? "mp_ungrouped" : "mp_group");
+            ImGui::PushID(raw_group_key.c_str());
+            const std::string hdr = KioskDisplayText(grp_title + count) + "###mp_grp";
+            if (ImGui::CollapsingHeader(hdr.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (ImGui::SmallButton("Rename / Merge Group...##mp_ren")) {
                     m_rename_group_old_name = raw_group_key;
                     std::snprintf(m_rename_group_new_buf, sizeof(m_rename_group_new_buf), "%s", raw_group_key.c_str());
                     m_show_rename_group_modal = true;
@@ -233,6 +230,8 @@ void ViewCarousel::RenderMediaPoolTab() {
                 }
                 ImGui::Spacing();
             }
+            ImGui::PopID();
+            ImGui::PopID();
         };
 
         for (std::map<std::string, std::vector<const MediaPoolRecord*> >::const_iterator it = grouped.begin();
@@ -468,7 +467,7 @@ void ViewCarousel::RenderGroupPickerCombo(
             ImGui::BeginDisabled();
             ImGui::Selectable("-- Folder Name --", false);
             ImGui::EndDisabled();
-            std::string folder_lbl = "Folder: " + folder_suggestion + "##grp_folder";
+            const std::string folder_lbl = KioskDisplayText("Folder: " + folder_suggestion) + "###grp_folder";
             if (ImGui::Selectable(folder_lbl.c_str(), std::string(target_buf) == folder_suggestion)) {
                 std::snprintf(target_buf, buf_size, "%s", folder_suggestion.c_str());
             }
@@ -479,9 +478,10 @@ void ViewCarousel::RenderGroupPickerCombo(
         ImGui::BeginDisabled();
         ImGui::Selectable("-- Existing Groups --", false);
         ImGui::EndDisabled();
+        size_t group_index = 0;
         for (std::set<std::string>::const_iterator it = existing_groups.begin();
-             it != existing_groups.end(); ++it) {
-            std::string item_id = *it + "##grp_exist_" + *it;
+             it != existing_groups.end(); ++it, ++group_index) {
+            const std::string item_id = KioskLabel(*it, "grp_exist", group_index);
             if (ImGui::Selectable(item_id.c_str(), std::string(target_buf) == *it)) {
                 std::snprintf(target_buf, buf_size, "%s", it->c_str());
             }
@@ -498,7 +498,7 @@ void ViewCarousel::RenderGroupPickerCombo(
             ImGui::EndDisabled();
             for (size_t i = 0; i < os_dists.size(); ++i) {
                 const std::string& os_name = os_dists[i].display_name;
-                std::string item_id = os_name + "##grp_os_" + os_dists[i].id;
+                const std::string item_id = KioskLabel(os_name, "grp_os", i);
                 if (ImGui::Selectable(item_id.c_str(), std::string(target_buf) == os_name)) {
                     std::snprintf(target_buf, buf_size, "%s", os_name.c_str());
                 }
