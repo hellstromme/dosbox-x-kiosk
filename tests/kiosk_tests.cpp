@@ -6951,6 +6951,16 @@ TEST(KioskWizardTest, BackClearsTheErrorAndEachBootModeKeepsItsOwnPath) {
     wiz.SetInstallerFloppyMediaId("");
     wiz.BuildConfigPreview();
     EXPECT_EQ(builds + 1, wiz.GetPreviewInputBuildCountForTest());
+    // ...or when Settings changes the USB DOCUMENTS auto-mount (it decides MOUNT E)
+    KioskConfigRecord cfg;
+    ASSERT_TRUE(KioskDatabase::GetInstance().GetConfig(cfg));
+    cfg.auto_mount_usb_docs = !cfg.auto_mount_usb_docs;
+    ASSERT_TRUE(KioskDatabase::GetInstance().UpdateConfig(cfg));
+    ui.InvalidateCatalogCache();
+    RenderShellFrames(ui, 1);
+    ASSERT_EQ(cfg.auto_mount_usb_docs, ui.GetCachedConfig().auto_mount_usb_docs);
+    wiz.BuildConfigPreview();
+    EXPECT_EQ(builds + 2, wiz.GetPreviewInputBuildCountForTest());
 
     wiz.Reset();
     mgr.Shutdown();

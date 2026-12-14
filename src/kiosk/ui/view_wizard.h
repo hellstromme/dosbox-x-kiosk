@@ -89,7 +89,8 @@ private:
     char m_custom_chs_buf[48] = {0};
 
     // BuildConfigPreview runs every frame while the preview is open: the autoexec inputs (database
-    // and media reads) are rebuilt only when the installer bindings or the USB mounts change
+    // and media reads) are rebuilt only when the installer bindings, the USB mounts or the USB
+    // DOCUMENTS auto-mount setting change
     mutable std::string m_preview_inputs_key;
     mutable AutoexecInputs m_preview_inputs;
     mutable int m_preview_input_builds = 0;

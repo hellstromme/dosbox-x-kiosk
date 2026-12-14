@@ -949,7 +949,10 @@ std::string ViewWizard::BuildConfigPreview() const {
     };
     add_binding(m_installer_floppy_media_id, "A");
     add_binding(m_installer_cd_media_id, "D");
-    std::string key = std::to_string(KioskUI::Core().usb.GetChangeRevision());
+    // What BuildAutoexecInputs reads: the bindings' media, the USB mounts and the "auto-mount the
+    // USB DOCUMENTS folder as E:" setting (the shell's cached config, reloaded when Settings saves)
+    std::string key = std::to_string(KioskUI::Core().usb.GetChangeRevision()) +
+                      (KioskUI::GetInstance().GetCachedConfig().auto_mount_usb_docs ? "|docs" : "|nodocs");
     for (size_t i = 0; i < caddy.size(); ++i) {
         key += '\n' + caddy[i].target_drive + '|' + caddy[i].media_id + '|' + caddy[i].resolved_file_path + '|' +
                caddy[i].resolved_media_type;
