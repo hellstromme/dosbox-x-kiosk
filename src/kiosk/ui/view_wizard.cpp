@@ -406,6 +406,7 @@ std::string ViewWizard::GenerateMachineUuid(const std::string& seed) {
 }
 
 bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_error) {
+    m_create_warning.clear();
     if (m_draft.display_name.empty()) {
         out_error = "Machine display name cannot be empty.";
         m_last_error = out_error;
@@ -542,6 +543,8 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
                     // this strategy existed, a blank disk of the requested size and the installer boot
                     LOG_MSG("KIOSK Wizard: Windows pre-copy failed (%s); creating a blank disk for the installer boot",
                             prep.error.c_str());
+                    m_create_warning = "Windows setup files could not be copied to the disk (" + prep.error +
+                                       "); it will boot the installer media instead.";
                     KioskHost::RemoveFile(m_draft.primary_hdd_path);
                     std::FILE* leftover = KioskHost::OpenFile(m_draft.primary_hdd_path, "rb");
                     if (leftover) {
@@ -1101,7 +1104,8 @@ void ViewWizard::Render() {
         if (ImGui::Button("Create Machine", ImVec2(155.0f, 34.0f))) {
             std::string new_id, err;
             if (CommitMachine(new_id, err)) {
-                KioskUI::GetInstance().ShowToast("Created machine '" + m_draft.display_name + "'");
+                KioskUI::GetInstance().ShowToast("Created machine '" + m_draft.display_name + "'" +
+                                                    (m_create_warning.empty() ? std::string() : ". " + m_create_warning));
                 Reset();
                 KioskUI::GetInstance().SetActiveTab(KioskHubTab::MACHINES);
             }

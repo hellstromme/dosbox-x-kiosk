@@ -85,6 +85,7 @@ private:
     std::string m_installer_floppy_media_id;
     std::string m_installer_cd_media_id;
     std::string m_last_error;
+    std::string m_create_warning; // Set when Create fell back (e.g. pre-copy failed); shown with the success toast
 
     char m_name_buf[128] = {0};
     char m_hdd_path_buf[512] = {0};  // REAL_HDD_BOOT: the hard disk image
