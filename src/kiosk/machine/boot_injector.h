@@ -35,7 +35,7 @@ public:
         const CatalogItemRecord& item
     ) const;
 
-    // True for a returning Win9x launch: KIOSKGO.BAT copies B:\KIOSKWAIT.EXE to C: and starts the
+    // True for a returning Win9x launch: KIOSKGO.BAT copies B:\KIOSKWT.EXE to C: and starts the
     // program through it, so Windows shuts down (APM) when the program's process exits.
     static bool UsesWin9xWaiter(const CatalogItemRecord& item);
 

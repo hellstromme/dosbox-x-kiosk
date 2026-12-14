@@ -3147,6 +3147,18 @@ TEST(KioskBootInjectorTest, SynthesizeKioskGoBatForDosAndWin9x) {
     EXPECT_NE(std::string::npos, bat_win.find("B:\\KIOSKEXT.COM\r\n"));
 }
 
+TEST(KioskBootInjectorTest, Fat12BuilderRejectsNamesThatDoNotFit83) {
+    std::vector<DispatchFileEntry> files(1);
+    files[0].filename_8_3 = "KIOSKWAIT.EXE"; // 9-character base: would be truncated to KIOSKWAI
+    files[0].data.assign(4, 0x41);
+    std::vector<uint8_t> image;
+    EXPECT_FALSE(BootInjector::GetInstance().BuildFat12ImageInMemory(files, image));
+    files[0].filename_8_3 = "KIOSKWT.EXE";
+    EXPECT_TRUE(BootInjector::GetInstance().BuildFat12ImageInMemory(files, image));
+    files[0].filename_8_3 = "A.TOOL"; // 4-character extension
+    EXPECT_FALSE(BootInjector::GetInstance().BuildFat12ImageInMemory(files, image));
+}
+
 TEST(KioskBootInjectorTest, Fat12DispatchImageSynthesisAndFileReadback) {
     MachineRecord m;
     m.id = "mach-fat12";
@@ -3743,8 +3755,8 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
     // A returning Win9x launch copies the waiter to C: (Windows cannot read B:) and starts the
     // program through it; the waiter shuts Windows down when the program exits
     EXPECT_TRUE(BootInjector::UsesWin9xWaiter(win9x_game));
-    const size_t copy_pos = bat_win9x.find("COPY B:\\KIOSKWAIT.EXE C:\\KIOSKWAIT.EXE >NUL\r\n");
-    const size_t win_pos = bat_win9x.find("C:\\WINDOWS\\WIN.COM C:\\KIOSKWAIT.EXE HL.EXE -console -game cstrike\r\n");
+    const size_t copy_pos = bat_win9x.find("COPY B:\\KIOSKWT.EXE C:\\KIOSKWT.EXE >NUL\r\n");
+    const size_t win_pos = bat_win9x.find("C:\\WINDOWS\\WIN.COM C:\\KIOSKWT.EXE HL.EXE -console -game cstrike\r\n");
     ASSERT_NE(std::string::npos, copy_pos);
     ASSERT_NE(std::string::npos, win_pos);
     EXPECT_LT(copy_pos, win_pos);
@@ -3758,13 +3770,13 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
     EXPECT_FALSE(BootInjector::UsesWin9xWaiter(win9x_stay));
     const std::string bat_stay = BootInjector::GetInstance().SynthesizeKioskGoBat(m, win9x_stay);
     EXPECT_NE(std::string::npos, bat_stay.find("C:\\WINDOWS\\WIN.COM HL.EXE -console -game cstrike\r\n"));
-    EXPECT_EQ(std::string::npos, bat_stay.find("KIOSKWAIT"));
+    EXPECT_EQ(std::string::npos, bat_stay.find("KIOSKWT"));
 
     // Unsafe fields never reach the batch file
     CatalogItemRecord win9x_bad = win9x_game;
     win9x_bad.guest_arguments = "& del C:\\*.*";
     const std::string bat_bad = BootInjector::GetInstance().SynthesizeKioskGoBat(m, win9x_bad);
-    EXPECT_EQ(std::string::npos, bat_bad.find("KIOSKWAIT"));
+    EXPECT_EQ(std::string::npos, bat_bad.find("KIOSKWT"));
     EXPECT_EQ(std::string::npos, bat_bad.find("del"));
 
     // The dispatch floppy carries the waiter only for a returning Win9x launch, and it is a PE image
@@ -3777,7 +3789,7 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
         win_img_bytes.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     }
     std::vector<uint8_t> waiter_bytes;
-    ASSERT_TRUE(BootInjector::GetInstance().ReadFileFromFat12Image(win_img_bytes, "KIOSKWAIT.EXE", waiter_bytes));
+    ASSERT_TRUE(BootInjector::GetInstance().ReadFileFromFat12Image(win_img_bytes, "KIOSKWT.EXE", waiter_bytes));
     ASSERT_GT(waiter_bytes.size(), 64u);
     EXPECT_EQ('M', waiter_bytes[0]);
     EXPECT_EQ('Z', waiter_bytes[1]);
@@ -3789,7 +3801,7 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
         ASSERT_TRUE(ifs.is_open());
         win_img_bytes.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     }
-    EXPECT_FALSE(BootInjector::GetInstance().ReadFileFromFat12Image(win_img_bytes, "KIOSKWAIT.EXE", waiter_bytes));
+    EXPECT_FALSE(BootInjector::GetInstance().ReadFileFromFat12Image(win_img_bytes, "KIOSKWT.EXE", waiter_bytes));
     KioskTestRemove(win_img.c_str());
 
     // 2. WIN3X_PROGMAN_HOOK also launches through WIN.COM; no return hook when return_on_exit is off

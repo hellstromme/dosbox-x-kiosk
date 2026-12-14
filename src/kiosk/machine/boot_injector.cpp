@@ -68,6 +68,17 @@ void FormatShortName83(const std::string& filename_8_3, uint8_t out_11[11]) {
     }
 }
 
+// True when the name fits 8.3 without truncation (a 11-character name without a dot is the raw
+// space-padded form and is taken as is).
+bool IsValid83Name(const std::string& filename) {
+    const size_t dot = filename.find('.');
+    if (dot == std::string::npos) {
+        return !filename.empty() && (filename.size() <= 8 || filename.size() == 11);
+    }
+    return dot > 0 && dot <= 8 && filename.size() - dot - 1 <= 3 &&
+           filename.find('.', dot + 1) == std::string::npos;
+}
+
 void SetFat12Entry(uint8_t* fat_base, uint16_t cluster, uint16_t value) {
     size_t offset = static_cast<size_t>(cluster) + (static_cast<size_t>(cluster) / 2);
     if ((cluster & 1) == 0) {
@@ -412,13 +423,13 @@ std::string BootInjector::SynthesizeKioskGoBat(
     if (UsesWin9xWaiter(item)) {
         // Windows cannot read the B: dispatch floppy, so DOS copies the waiter to C: first. The
         // waiter starts the program, waits for it and shuts Windows down (APM power-off).
-        ss << "COPY B:\\KIOSKWAIT.EXE C:\\KIOSKWAIT.EXE >NUL\r\n"
-           << "C:\\WINDOWS\\WIN.COM C:\\KIOSKWAIT.EXE " << launch.exe;
+        ss << "COPY B:\\KIOSKWT.EXE C:\\KIOSKWT.EXE >NUL\r\n"
+           << "C:\\WINDOWS\\WIN.COM C:\\KIOSKWT.EXE " << launch.exe;
         if (!launch.arguments.empty()) {
             ss << " " << launch.arguments;
         }
         ss << "\r\n"
-           << "DEL C:\\KIOSKWAIT.EXE\r\n"   // Reached only if Windows exits to DOS without the APM trap
+           << "DEL C:\\KIOSKWT.EXE\r\n"   // Normally unreached: the APM power-off ends the session first
            << "B:\\KIOSKEXT.COM\r\n";
         return ss.str();
     }
@@ -514,6 +525,10 @@ bool BootInjector::BuildFat12ImageInMemory(
 
     for (size_t fi = 0; fi < files.size(); ++fi) {
         const DispatchFileEntry& file = files[fi];
+        if (!IsValid83Name(file.filename_8_3)) {
+            LOG_MSG("KIOSK: Dispatch file name '%s' is not a valid 8.3 name", file.filename_8_3.c_str());
+            return false; // Would be silently truncated and then not found by the guest
+        }
         uint8_t* dent = root_dir + (dir_index * 32);
         FormatShortName83(file.filename_8_3, dent);
         dent[11] = 0x20; // ATTR_ARCHIVE
@@ -595,7 +610,7 @@ bool BootInjector::BuildDispatchVolume(
 
     if (UsesWin9xWaiter(item)) {
         DispatchFileEntry wait_entry;
-        wait_entry.filename_8_3 = "KIOSKWAIT.EXE";
+        wait_entry.filename_8_3 = "KIOSKWT.EXE";
         wait_entry.data.assign(KIOSKWAIT_EXE_BYTES, KIOSKWAIT_EXE_BYTES + KIOSKWAIT_EXE_SIZE);
         entries.push_back(wait_entry);
     }
