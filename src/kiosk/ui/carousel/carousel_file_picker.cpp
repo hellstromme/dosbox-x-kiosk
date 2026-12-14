@@ -8,6 +8,7 @@
 #include "../kiosk_ui.h"
 #include "../view_disk_caddy.h"
 #include "carousel_internal.h"
+#include "../onscreen_keyboard.h"
 #include "logging.h"
 #include "imgui.h"
 
@@ -166,8 +167,21 @@ std::string NormalizePathKey(const std::string& p) {
 
 } // anonymous namespace
 
+void ViewCarousel::OpenHddImagePicker(const std::string& initial_path,
+                                      std::function<void(const std::string&)> on_pick) {
+    OpenFilePicker(initial_path, FilePickerTarget::HDD_IMAGE);
+    m_picker_on_pick = std::move(on_pick);
+}
+
+void ViewCarousel::RenderHddImagePickerIfOpen() {
+    if (m_show_file_picker && m_picker_target == FilePickerTarget::HDD_IMAGE) {
+        RenderFilePickerModal();
+    }
+}
+
 void ViewCarousel::OpenFilePicker(const std::string& initial_dir, FilePickerTarget target) {
     m_picker_target = target;
+    m_picker_on_pick = nullptr; // OpenHddImagePicker sets its own after this
     m_picker_filter_ext = true;
     m_picker_multi_selected.clear();
     m_picker_status_msg.clear();
@@ -185,9 +199,9 @@ void ViewCarousel::OpenFilePicker(const std::string& initial_dir, FilePickerTarg
         }
     }
     if (start_dir.empty()) {
-        const std::string& remembered = (target == FilePickerTarget::MEDIA_POOL)
-                                            ? m_last_media_picker_dir
-                                            : m_last_import_picker_dir;
+        const std::string& remembered = (target == FilePickerTarget::MEDIA_POOL)  ? m_last_media_picker_dir
+                                        : (target == FilePickerTarget::HDD_IMAGE) ? m_last_hdd_picker_dir
+                                                                                  : m_last_import_picker_dir;
         if (!remembered.empty() && PickerIsDirectory(remembered)) {
             start_dir = remembered;
         }
@@ -211,6 +225,8 @@ void ViewCarousel::RefreshFilePickerEntries() {
             m_last_media_picker_dir = m_picker_current_dir;
             std::string derived = DiskCaddyView::DeriveDefaultMediaGroup(PickerJoin(m_picker_current_dir, "disk.img"));
             std::snprintf(m_picker_group_buf, sizeof(m_picker_group_buf), "%s", derived.c_str());
+        } else if (m_picker_target == FilePickerTarget::HDD_IMAGE) {
+            m_last_hdd_picker_dir = m_picker_current_dir;
         } else {
             m_last_import_picker_dir = m_picker_current_dir;
         }
@@ -245,7 +261,8 @@ void ViewCarousel::RefreshFilePickerEntries() {
             std::string name = PickerWideToUtf8(ffd.cFileName);
             if (name == "." || name == "..") continue;
             bool is_dir = ((ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
-            if (!is_dir && m_picker_filter_ext && !MatchesFilePickerFilter(name, m_picker_target)) {
+            if (!is_dir && (m_picker_filter_ext || m_picker_target == FilePickerTarget::HDD_IMAGE) &&
+                !MatchesFilePickerFilter(name, m_picker_target)) {
                 continue;
             }
             FilePickerEntry e;
@@ -278,7 +295,8 @@ void ViewCarousel::RefreshFilePickerEntries() {
                 is_dir = S_ISDIR(st.st_mode);
                 sz = is_dir ? 0ULL : static_cast<uint64_t>(st.st_size);
             }
-            if (!is_dir && m_picker_filter_ext && !MatchesFilePickerFilter(name, m_picker_target)) {
+            if (!is_dir && (m_picker_filter_ext || m_picker_target == FilePickerTarget::HDD_IMAGE) &&
+                !MatchesFilePickerFilter(name, m_picker_target)) {
                 continue;
             }
             FilePickerEntry e;
@@ -301,9 +319,10 @@ void ViewCarousel::RefreshFilePickerEntries() {
 
 void ViewCarousel::RenderFilePickerModal() {
     const bool is_media_mode = (m_picker_target == FilePickerTarget::MEDIA_POOL);
-    const char* popup_id = is_media_mode
-                               ? "Add Disk Images to Media Pool###KioskFilePickerModal"
-                               : "Select Archive or Folder###KioskFilePickerModal";
+    const bool is_hdd_mode = (m_picker_target == FilePickerTarget::HDD_IMAGE);
+    const char* popup_id = is_media_mode ? "Add Disk Images to Media Pool###KioskFilePickerModal"
+                           : is_hdd_mode ? "Select Hard Disk Image###KioskFilePickerModal"
+                                         : "Select Archive or Folder###KioskFilePickerModal";
     if (m_show_file_picker && !ImGui::IsPopupOpen(popup_id)) {
         ImGui::OpenPopup(popup_id);
     }
@@ -317,6 +336,17 @@ void ViewCarousel::RenderFilePickerModal() {
     }
 
     auto apply_picked_path = [&](const std::string& picked, bool is_folder) {
+        if (is_hdd_mode) {
+            if (is_folder || !MatchesFilePickerFilter(picked, FilePickerTarget::HDD_IMAGE)) {
+                m_picker_status_msg = "Choose a .img, .vhd or .ima hard disk image.";
+                return; // The picker stays open
+            }
+            // Hand the file to the wizard; the callback is spent once used
+            std::function<void(const std::string&)> on_pick = std::move(m_picker_on_pick);
+            m_picker_on_pick = nullptr;
+            if (on_pick) on_pick(picked);
+            return;
+        }
         if (picked.size() >= sizeof(m_import_path_buf)) {
             m_import_status_msg = is_folder
                                       ? "Selected folder path exceeds maximum supported length."
@@ -400,9 +430,11 @@ void ViewCarousel::RenderFilePickerModal() {
             RefreshFilePickerEntries();
         }
         ImGui::SameLine();
-        const char* filter_label = is_media_mode ? "Disk images only" : ".exe / .zip only";
-        if (ImGui::Checkbox(filter_label, &m_picker_filter_ext)) {
-            RefreshFilePickerEntries();
+        if (!is_hdd_mode) { // A hard disk image must be one: its filter cannot be turned off
+            const char* filter_label = is_media_mode ? "Disk images only" : ".exe / .zip only";
+            if (ImGui::Checkbox(filter_label, &m_picker_filter_ext)) {
+                RefreshFilePickerEntries();
+            }
         }
 
         ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
@@ -417,7 +449,7 @@ void ViewCarousel::RenderFilePickerModal() {
             ImGui::Text("Set / Group:");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(220.0f);
-            ImGui::InputTextWithHint("##PickerMediaGroup", "e.g. MS-DOS 6.22, WordPerfect51...", m_picker_group_buf, sizeof(m_picker_group_buf));
+            KioskInputTextWithHint("##PickerMediaGroup", "e.g. MS-DOS 6.22, WordPerfect51...", m_picker_group_buf, sizeof(m_picker_group_buf));
             ImGui::SameLine();
             RenderGroupPickerCombo("##PickerGroupPick", m_picker_group_buf, sizeof(m_picker_group_buf), cur_folder_hint);
         }
@@ -543,8 +575,10 @@ void ViewCarousel::RenderFilePickerModal() {
                     add_media_batch(single);
                 } else {
                     apply_picked_path(picked, false);
-                    m_show_file_picker = false;
-                    ImGui::CloseCurrentPopup();
+                    if (!is_hdd_mode || !m_picker_on_pick) { // A refused HDD pick keeps the picker open
+                        m_show_file_picker = false;
+                        ImGui::CloseCurrentPopup();
+                    }
                 }
             }
         }
@@ -625,21 +659,25 @@ void ViewCarousel::RenderFilePickerModal() {
                     RefreshFilePickerEntries();
                 } else {
                     apply_picked_path(chosen.full_path, false);
-                    m_show_file_picker = false;
-                    ImGui::CloseCurrentPopup();
+                    if (!is_hdd_mode || !m_picker_on_pick) { // A refused HDD pick keeps the picker open
+                        m_show_file_picker = false;
+                        ImGui::CloseCurrentPopup();
+                    }
                 }
             }
             if (!has_sel) ImGui::EndDisabled();
 
-            ImGui::SameLine();
-            const bool can_use_folder = !m_picker_current_dir.empty();
-            if (!can_use_folder) ImGui::BeginDisabled();
-            if (ImGui::Button("Use This Folder", ImVec2(135.0f, 30.0f))) {
-                apply_picked_path(m_picker_current_dir, true);
-                m_show_file_picker = false;
-                ImGui::CloseCurrentPopup();
+            if (!is_hdd_mode) { // A hard disk image is a file
+                ImGui::SameLine();
+                const bool can_use_folder = !m_picker_current_dir.empty();
+                if (!can_use_folder) ImGui::BeginDisabled();
+                if (ImGui::Button("Use This Folder", ImVec2(135.0f, 30.0f))) {
+                    apply_picked_path(m_picker_current_dir, true);
+                    m_show_file_picker = false;
+                    ImGui::CloseCurrentPopup();
+                }
+                if (!can_use_folder) ImGui::EndDisabled();
             }
-            if (!can_use_folder) ImGui::EndDisabled();
 
             ImGui::SameLine();
             if (ImGui::Button("Cancel", ImVec2(95.0f, 30.0f))) {

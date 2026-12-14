@@ -27,6 +27,7 @@
 #include "ui/view_disk_caddy.h"
 #include "ui/runtime_overlay.h"
 #include "ui/confirm_modal.h"
+#include "ui/onscreen_keyboard.h"
 #include "kiosk_main.h"
 #include "control.h"
 #include "kiosk_core.h"
@@ -47,6 +48,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <fstream>
 #include <iterator>
@@ -5014,6 +5016,20 @@ TEST(KioskWizardTest, ImportedHddPreservesNativeGeometryAndRejectsInvalidBinding
     EXPECT_TRUE(persisted.primary_hdd_chs.empty());
     EXPECT_TRUE(persisted.os_installed);
 
+    // A path the synthesizer cannot quote into IMGMOUNT is refused before anything is saved
+    // (it would otherwise boot without its disk)
+    const size_t machines_before = KioskDatabase::GetInstance().GetAllMachines().size();
+    wiz.Reset();
+    ASSERT_TRUE(wiz.SelectArchetype(KioskArchetypes::DX2_486));
+    wiz.SetDisplayName("Percent Path Rig");
+    wiz.SetBootMode(BootMode::REAL_HDD_BOOT);
+    wiz.SetCreateBlankHddOnDisk(false);
+    wiz.SetPrimaryHddPath(existing_hdd + "%PATH%");
+    std::string id_unsafe;
+    EXPECT_FALSE(wiz.CommitMachine(id_unsafe, err));
+    EXPECT_NE(std::string::npos, err.find("cannot contain")) << err;
+    EXPECT_EQ(machines_before, KioskDatabase::GetInstance().GetAllMachines().size());
+
     // Optional explicit CHS override for imported HDD must be preserved without slider overwrite
     wiz.Reset();
     ASSERT_TRUE(wiz.SelectArchetype(KioskArchetypes::DX2_486));
@@ -6254,6 +6270,315 @@ TEST(KioskSettingsTest, ThemePreviewLastsOnlyWhileOnSettings) {
     ui.InvalidateSettingsDraft();
     mgr.Shutdown();
     KioskDatabase::GetInstance().Close();
+}
+
+// Kiosk UI remediation Part G (F11): the on-screen keyboard edits a copy within the field's size
+TEST(KioskOnScreenKeyboardTest, EditsACopyWithinTheBufferSize) {
+    KioskOnScreenKeyboard& osk = KioskOnScreenKeyboard::GetInstance();
+    osk.Open(0x1234u, "Name", "abc", 5);
+    ASSERT_TRUE(osk.IsOpenFor(0x1234u));
+    EXPECT_FALSE(osk.IsOpenFor(0x9999u));
+    EXPECT_TRUE(osk.Type("de"));
+    EXPECT_EQ("abcde", osk.GetText());
+    EXPECT_FALSE(osk.Type("f")) << "5 bytes is the limit";
+    osk.Backspace();
+    EXPECT_FALSE(osk.Type("\xC3\xA9")) << "a 2-byte character does not fit in the 1 byte left";
+    EXPECT_EQ("abcd", osk.GetText());
+    osk.Cancel();
+    osk.Open(0x1234u, "Name", "ab", 4);
+    EXPECT_TRUE(osk.Type("\xC3\xA9"));
+    osk.Backspace();
+    EXPECT_EQ("ab", osk.GetText()) << "Backspace removes the whole character";
+    osk.Cancel();
+    osk.Open(0x1234u, "Name", "abcd", 5);
+
+    char buf[6] = "abc";
+    osk.Cancel();
+    EXPECT_FALSE(osk.IsOpen());
+    EXPECT_FALSE(osk.Commit(buf, sizeof(buf))) << "nothing open after Cancel";
+    EXPECT_STREQ("abc", buf) << "Cancel leaves the field alone";
+
+    // Done cuts to the buffer at a character boundary
+    osk.Open(0x1234u, "Name", "", 8);
+    EXPECT_TRUE(osk.Type("ab\xC3\xA9"));
+    char four[4] = {0};
+    EXPECT_TRUE(osk.Commit(four, sizeof(four)));
+    EXPECT_STREQ("ab", four) << "not half of the 2-byte character";
+    EXPECT_FALSE(osk.IsOpen());
+
+    // Opening with text longer than the field holds keeps what fits, whole characters only
+    osk.Open(0x1234u, "Name", "xy\xC3\xA9z", 3);
+    EXPECT_EQ("xy", osk.GetText());
+    osk.Backspace();
+    osk.Backspace();
+    osk.Backspace();
+    EXPECT_EQ("", osk.GetText());
+    osk.Cancel();
+
+    EXPECT_EQ("Machine Name", KioskOnScreenKeyboard::VisibleLabel("Machine Name##WizName"));
+    EXPECT_EQ("", KioskOnScreenKeyboard::VisibleLabel("##Search"));
+    EXPECT_EQ("Optional CHS Override", KioskOnScreenKeyboard::VisibleLabel("Optional CHS Override"));
+}
+
+namespace {
+// One headless frame with a single kiosk text field (inside a modal dialog when in_dialog);
+// focus puts ImGui's nav cursor on it. The dialog is opened only on a focus (setup) frame, so a
+// dialog that something closed stays closed in the frames under test. Returns what the wrapper
+// returned.
+bool KioskTestTextFieldFrame(KioskUI& ui, char* buf, size_t buf_size, bool draw_field, bool focus,
+                             ImGuiID& out_id, bool in_dialog = false) {
+    ui.NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(640.0f, 400.0f));
+    bool changed = false;
+    ImGui::Begin("##KioskOskTest", nullptr, ImGuiWindowFlags_NoSavedSettings);
+    bool dialog_drawn = false;
+    if (in_dialog) {
+        if (focus && !ImGui::IsPopupOpen("Edit###KioskOskTestDialog")) ImGui::OpenPopup("Edit###KioskOskTestDialog");
+        dialog_drawn = ImGui::BeginPopupModal("Edit###KioskOskTestDialog", nullptr, ImGuiWindowFlags_NoSavedSettings);
+    }
+    if (draw_field && (!in_dialog || dialog_drawn)) {
+        changed = KioskInputTextWithHint("##OskField", "Type a name", buf, buf_size);
+        out_id = ImGui::GetItemID();
+        if (focus) {
+            ImGui::FocusWindow(ImGui::GetCurrentWindow());
+            ImGui::SetFocusID(out_id, ImGui::GetCurrentWindow());
+            ImGui::GetCurrentContext()->NavCursorVisible = true; // As after a D-pad move
+        }
+    }
+    if (dialog_drawn) ImGui::EndPopup();
+    ImGui::End();
+    KioskOnScreenKeyboard::GetInstance().EndFrame();
+    ui.RenderFrame();
+    return changed;
+}
+
+// Gamepad A on the focused field, over two frames (press, release)
+void KioskTestPadActivate(KioskUI& ui, char* buf, size_t buf_size, ImGuiID& field, bool in_dialog = false);
+
+// Between frames (no current window, so not ImGui::IsPopupOpen(name)): is the test dialog open?
+bool KioskTestDialogOpen() {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    for (int i = 0; i < g.OpenPopupStack.Size; ++i) {
+        const ImGuiWindow* w = g.OpenPopupStack[i].Window;
+        if (w && std::strstr(w->Name, "KioskOskTestDialog")) return true;
+    }
+    return false;
+}
+
+void KioskTestPressKey(ImGuiKey key, bool down) {
+    ImGui::GetIO().AddKeyEvent(key, down);
+}
+
+void KioskTestPadActivate(KioskUI& ui, char* buf, size_t buf_size, ImGuiID& field, bool in_dialog) {
+    KioskTestTextFieldFrame(ui, buf, buf_size, true, true, field, in_dialog);
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, true);
+    KioskTestTextFieldFrame(ui, buf, buf_size, true, false, field, in_dialog);
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, false);
+    KioskTestTextFieldFrame(ui, buf, buf_size, true, false, field, in_dialog);
+}
+} // anonymous namespace
+
+// Kiosk UI remediation Part G (F11): gamepad A on a text field opens the keyboard instead of
+// editing; Enter from a keyboard edits as before. Done writes back, Cancel does not, and a keyboard
+// whose field goes away closes.
+TEST(KioskOnScreenKeyboardTest, OpensOnlyForGamepadActivationOfAField) {
+    KioskUI& ui = KioskUI::GetInstance();
+    const bool ui_was_initialized = ui.IsInitialized();
+    ASSERT_TRUE(ui.InitializeContext());
+    ImGuiIO& io = ImGui::GetIO();
+    const ImGuiBackendFlags saved_backend_flags = io.BackendFlags;
+    const ImGuiConfigFlags saved_config_flags = io.ConfigFlags;
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard;
+    KioskOnScreenKeyboard& osk = KioskOnScreenKeyboard::GetInstance();
+    osk.Cancel();
+
+    char buf[16] = "abc";
+    ImGuiID field = 0;
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, true, field);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    ASSERT_NE(0u, field);
+    ASSERT_EQ(field, ImGui::GetCurrentContext()->NavId) << "the nav cursor is on the field";
+
+    // Gamepad A: the keyboard, not text editing
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, true);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, false);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    ASSERT_TRUE(osk.IsOpenFor(field));
+    EXPECT_EQ("abc", osk.GetText());
+    EXPECT_NE(field, ImGui::GetCurrentContext()->ActiveId) << "the field is not being edited";
+    EXPECT_FALSE(io.WantTextInput);
+    EXPECT_TRUE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+
+    // X is Backspace, and only that: a tap must not move focus to the title bar's close button,
+    // where the next A would discard the edit
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceLeft, true);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceLeft, false);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    EXPECT_EQ("ab", osk.GetText());
+    EXPECT_EQ(ImGuiNavLayer_Main, ImGui::GetCurrentContext()->NavLayer) << "X did not toggle the menu layer";
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, true);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, false);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    ASSERT_TRUE(osk.IsOpenFor(field)) << "A after X typed, it did not close the keyboard";
+    osk.Clear();
+    osk.Type("abc");
+
+    // Start is Done: the text goes back, and the wrapper reports the change that frame
+    osk.Type("D");
+    KioskTestPressKey(ImGuiKey_GamepadStart, true);
+    const bool changed = KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_GamepadStart, false);
+    EXPECT_TRUE(changed);
+    EXPECT_STREQ("abcD", buf);
+    EXPECT_FALSE(osk.IsOpen());
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    EXPECT_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+
+    // Cancel (as Esc / B does through KioskUI) leaves the field as it was
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, true, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, true);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, false);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    ASSERT_TRUE(osk.IsOpenFor(field));
+    osk.Clear();
+    osk.Type("zzz");
+    osk.Cancel();
+    EXPECT_FALSE(KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field));
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    EXPECT_STREQ("abcD", buf);
+    EXPECT_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+
+    // The field's dialog goes away while the keyboard is up: the keyboard closes with it
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, true, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, true);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, false);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    ASSERT_TRUE(osk.IsOpenFor(field));
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), false, false, field);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), false, false, field);
+    EXPECT_FALSE(osk.IsOpen());
+    EXPECT_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+    EXPECT_STREQ("abcD", buf);
+
+    // Enter from a keyboard edits the field itself
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, true, field);
+    KioskTestPressKey(ImGuiKey_Enter, true);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_Enter, false);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    EXPECT_FALSE(osk.IsOpen());
+    EXPECT_EQ(field, ImGui::GetCurrentContext()->ActiveId) << "typing into the field";
+    KioskTestPressKey(ImGuiKey_Escape, true);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_Escape, false);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    EXPECT_NE(field, ImGui::GetCurrentContext()->ActiveId) << "Esc ends the edit";
+    EXPECT_STREQ("abcD", buf);
+
+    // In a dialog: the keyboard opens over it, and Done and Cancel leave the dialog open
+    for (int round = 0; round < 2; ++round) {
+        KioskTestPadActivate(ui, buf, sizeof(buf), field, true);
+        ASSERT_TRUE(osk.IsOpenFor(field)) << "round " << round;
+        EXPECT_TRUE(KioskTestDialogOpen()) << "opening it kept the dialog";
+        osk.Type("!");
+        if (round == 0) {
+            KioskTestPressKey(ImGuiKey_GamepadStart, true);
+            EXPECT_TRUE(KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field, true));
+            KioskTestPressKey(ImGuiKey_GamepadStart, false);
+        } else {
+            osk.Cancel();
+        }
+        KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field, true);
+        KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field, true);
+        EXPECT_FALSE(osk.IsOpen());
+        EXPECT_TRUE(KioskTestDialogOpen()) << "round " << round;
+        EXPECT_STREQ("abcD!", buf) << "Done wrote, Cancel did not";
+    }
+    // Close the test dialog (its Cancel, in the kiosk's dialogs)
+    ui.NewFrame();
+    if (ImGui::GetCurrentContext()->OpenPopupStack.Size > 0) ImGui::ClosePopupToLevel(0, true);
+    ui.RenderFrame();
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), false, false, field);
+    ASSERT_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+
+    // Frames without the shell (a game ran): the keyboard does not come back with old text
+    KioskTestPadActivate(ui, buf, sizeof(buf), field);
+    ASSERT_TRUE(osk.IsOpenFor(field));
+    for (int f = 0; f < 3; ++f) {
+        ui.NewFrame(); // No field and no EndFrame, as while the emulator runs
+        ui.RenderFrame();
+    }
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    EXPECT_FALSE(osk.IsOpen());
+    EXPECT_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+    EXPECT_STREQ("abcD!", buf);
+
+    // On a 640x480 screen the keyboard stays on screen and every key row fits its width
+    ui.SetHeadlessWindowSize(ImVec2(640.0f, 480.0f));
+    KioskTestPadActivate(ui, buf, sizeof(buf), field);
+    ASSERT_TRUE(osk.IsOpenFor(field));
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    {
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        ASSERT_GT(g.OpenPopupStack.Size, 0);
+        const ImGuiWindow* kb = g.OpenPopupStack.back().Window;
+        ASSERT_TRUE(kb != nullptr);
+        EXPECT_GE(kb->Pos.x, 0.0f);
+        EXPECT_GE(kb->Pos.y, 0.0f);
+        EXPECT_LE(kb->Pos.x + kb->Size.x, 640.0f);
+        EXPECT_LE(kb->Pos.y + kb->Size.y, 480.0f);
+        EXPECT_LE(kb->ContentSize.x, kb->Size.x - 2.0f * kb->WindowPadding.x + 0.5f) << "no key row is clipped";
+    }
+    osk.Cancel();
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    ui.SetHeadlessWindowSize(ImVec2(0.0f, 0.0f));
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), false, false, field);
+    EXPECT_FALSE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+
+    io.BackendFlags = saved_backend_flags;
+    io.ConfigFlags = saved_config_flags;
+    if (!ui_was_initialized) ui.Shutdown();
+}
+
+// Kiosk UI remediation Part G (F11): the wizard's existing-HDD Browse... lists hard disk images
+TEST(KioskOnScreenKeyboardTest, HddImagePickerListsDiskImages) {
+    typedef ViewCarousel::FilePickerTarget Target;
+    EXPECT_TRUE(ViewCarousel::MatchesFilePickerFilter("hdd_c.img", Target::HDD_IMAGE));
+    EXPECT_TRUE(ViewCarousel::MatchesFilePickerFilter("WIN98.VHD", Target::HDD_IMAGE));
+    EXPECT_TRUE(ViewCarousel::MatchesFilePickerFilter("disk.ima", Target::HDD_IMAGE));
+    EXPECT_FALSE(ViewCarousel::MatchesFilePickerFilter("game.iso", Target::HDD_IMAGE));
+    EXPECT_FALSE(ViewCarousel::MatchesFilePickerFilter("setup.zip", Target::HDD_IMAGE));
+    EXPECT_FALSE(ViewCarousel::MatchesFilePickerFilter("img", Target::HDD_IMAGE));
+
+    ViewCarousel& carousel = ViewCarousel::GetInstance();
+    carousel.ResetTransientModals();
+    int picks = 0;
+    carousel.OpenHddImagePicker("", [&picks](const std::string&) { ++picks; });
+    EXPECT_TRUE(carousel.IsFilePickerOpen());
+    EXPECT_EQ(Target::HDD_IMAGE, carousel.GetFilePickerTarget());
+    EXPECT_TRUE(carousel.HasPendingHddImagePick());
+    // Back closes it without picking
+    EXPECT_TRUE(carousel.HandleAction(KioskHubTab::NEW_MACHINE, KioskInputAction::ACTION_BACK));
+    EXPECT_FALSE(carousel.IsFilePickerOpen());
+    EXPECT_EQ(0, picks);
+    // Another target drops the wizard's callback, and so does leaving the tab
+    carousel.OpenFilePickerForTest("", Target::IMPORT_ARCHIVE);
+    EXPECT_EQ(Target::IMPORT_ARCHIVE, carousel.GetFilePickerTarget());
+    EXPECT_FALSE(carousel.HasPendingHddImagePick());
+    carousel.OpenHddImagePicker("", [&picks](const std::string&) { ++picks; });
+    carousel.ResetTransientModals();
+    EXPECT_FALSE(carousel.HasPendingHddImagePick());
+    EXPECT_EQ(0, picks);
 }
 
 TEST(KioskCarouselTest, ValidatesDriveMediaCompatibilityAndComputesMaxSlotOrder) {

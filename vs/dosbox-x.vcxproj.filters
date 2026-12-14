@@ -1950,6 +1950,9 @@
     <ClCompile Include="..\src\kiosk\ui\confirm_modal.cpp">
       <Filter>Sources\kiosk\ui</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\kiosk\ui\onscreen_keyboard.cpp">
+      <Filter>Sources\kiosk\ui</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\aviwriter\avi.h">
@@ -3093,6 +3096,9 @@
       <Filter>Sources\kiosk\ui</Filter>
     </ClInclude>
     <ClInclude Include="..\src\kiosk\ui\font_open_sans.h">
+      <Filter>Sources\kiosk\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\kiosk\ui\onscreen_keyboard.h">
       <Filter>Sources\kiosk\ui</Filter>
     </ClInclude>
   </ItemGroup>

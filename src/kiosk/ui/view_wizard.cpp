@@ -5,6 +5,8 @@
 #include "view_wizard.h"
 #include "kiosk_ui.h"
 #include "view_disk_caddy.h"
+#include "onscreen_keyboard.h"
+#include "view_carousel.h"
 #include "../kiosk_main.h"
 #include "../kiosk_db.h"
 #include "../kiosk_host.h"
@@ -445,6 +447,15 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
     bool created_new_hdd_file = false;
 
     if (m_draft.boot_mode == BootMode::REAL_HDD_BOOT) {
+        // The synthesizer skips a primary HDD it cannot quote into MOUNT/IMGMOUNT: the machine would
+        // boot without its disk. Refuse such a path here, typed or browsed.
+        if (!m_draft.primary_hdd_path.empty() &&
+            !ConfigSynthesizer::IsSafeAutoexecMountPath(m_draft.primary_hdd_path)) {
+            out_error = "The hard disk image path cannot contain quotes, % or control characters: " +
+                        m_draft.primary_hdd_path;
+            m_last_error = out_error;
+            return false;
+        }
         if (m_create_blank_hdd_file) {
             const bool auto_generated_path = m_draft.primary_hdd_path.empty();
             std::string created_chs;
@@ -623,7 +634,7 @@ void ViewWizard::RenderStep2IdentityBoot() {
 
     ImGui::Text("Machine Display Name:");
     ImGui::SetNextItemWidth(420.0f);
-    if (ImGui::InputText("##WizMachineName", m_name_buf, sizeof(m_name_buf))) {
+    if (KioskInputText("##WizMachineName", m_name_buf, sizeof(m_name_buf))) {
         m_draft.display_name = m_name_buf;
         m_name_edited_by_user = true;
     }
@@ -657,7 +668,7 @@ void ViewWizard::RenderStep2IdentityBoot() {
     if (is_integrated) {
         ImGui::TextUnformatted("Optional Host C: Directory Path:");
         ImGui::SetNextItemWidth((std::min)(480.0f, ImGui::GetContentRegionAvail().x));
-        if (ImGui::InputTextWithHint("##WizHddPath", "Leave blank for automatic default path...", m_hdd_path_buf, sizeof(m_hdd_path_buf))) {
+        if (KioskInputTextWithHint("##WizHddPath", "Leave blank for automatic default path...", m_hdd_path_buf, sizeof(m_hdd_path_buf))) {
             m_draft.primary_hdd_path = m_hdd_path_buf;
         }
     } else {
@@ -779,7 +790,7 @@ void ViewWizard::RenderStep3OsStorage() {
             ImGui::Text("Image File Path:");
             ImGui::SameLine();
             ImGui::SetNextItemWidth((std::min)(420.0f, ImGui::GetContentRegionAvail().x));
-            if (ImGui::InputTextWithHint("##WizNewHddPath", "Auto-create in Kiosk machines folder (or enter custom .img path)...", m_hdd_path_buf, sizeof(m_hdd_path_buf))) {
+            if (KioskInputTextWithHint("##WizNewHddPath", "Auto-create in Kiosk machines folder (or enter custom .img path)...", m_hdd_path_buf, sizeof(m_hdd_path_buf))) {
                 m_draft.primary_hdd_path = m_hdd_path_buf;
             }
 
@@ -790,12 +801,26 @@ void ViewWizard::RenderStep3OsStorage() {
         } else {
             ImGui::Text("Existing HDD Image Path:");
             ImGui::SameLine();
-            ImGui::SetNextItemWidth((std::min)(420.0f, ImGui::GetContentRegionAvail().x));
-            if (ImGui::InputTextWithHint("##WizExistingHddPath", "Path to existing hdd_c.img...", m_hdd_path_buf, sizeof(m_hdd_path_buf))) {
+            const float browse_w = 100.0f;
+            ImGui::SetNextItemWidth((std::min)(420.0f, ImGui::GetContentRegionAvail().x - browse_w -
+                                                           ImGui::GetStyle().ItemSpacing.x));
+            if (KioskInputTextWithHint("##WizExistingHddPath", "Path to existing hdd_c.img...", m_hdd_path_buf, sizeof(m_hdd_path_buf))) {
                 m_draft.primary_hdd_path = m_hdd_path_buf;
             }
+            ImGui::SameLine();
+            if (ImGui::Button("Browse...##WizHddBrowse", ImVec2(browse_w, 0.0f))) {
+                // The in-kiosk picker (controller-friendly); the chosen file fills the path
+                ViewCarousel::GetInstance().OpenHddImagePicker(m_hdd_path_buf, [this](const std::string& picked) {
+                    if (picked.size() >= sizeof(m_hdd_path_buf)) {
+                        m_last_error = "The chosen image's path is too long.";
+                    } else {
+                        SetPrimaryHddPath(picked);
+                        m_last_error.clear();
+                    }
+                });
+            }
             ImGui::SetNextItemWidth(220.0f);
-            if (ImGui::InputTextWithHint("Optional CHS Override", "e.g. 1015,16,63 (blank = auto)", m_custom_chs_buf, sizeof(m_custom_chs_buf))) {
+            if (KioskInputTextWithHint("Optional CHS Override", "e.g. 1015,16,63 (blank = auto)", m_custom_chs_buf, sizeof(m_custom_chs_buf))) {
                 SetCustomHddChsOverride(m_custom_chs_buf);
             }
         }
@@ -890,6 +915,7 @@ void ViewWizard::RenderStep4ReviewCreate() {
 
 void ViewWizard::Render() {
     RenderStepHeader();
+    ViewCarousel::GetInstance().RenderHddImagePickerIfOpen(); // Browse... on step 3
 
     if (!m_last_error.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.42f, 0.35f, 1.0f));

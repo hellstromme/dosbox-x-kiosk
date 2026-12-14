@@ -9,6 +9,7 @@
 #include "view_wizard.h"
 #include "runtime_overlay.h"
 #include "confirm_modal.h"
+#include "onscreen_keyboard.h"
 #include "font_open_sans.h"
 #include "../kiosk_main.h"
 #include "../kiosk_context.h"
@@ -269,6 +270,7 @@ void KioskUI::ShutdownBackend() {
 
 void KioskUI::Shutdown() {
     ShutdownBackend();
+    KioskOnScreenKeyboard::GetInstance().Reset(); // Its popup goes with the context
     m_manager = nullptr; // The manager may go away now; the next attach resets the views
     if (m_context_initialized) {
         ImGui::DestroyContext();
@@ -703,7 +705,9 @@ void KioskUI::ProcessPendingInputActions() {
         // (only an unmapped joystick's button 1 gets here; ImGui handles Esc / B for it): close it.
         if (popup_open) {
             if (action == KioskInputAction::ACTION_BACK) {
-                if (KioskConfirmModal::GetInstance().IsOpen()) {
+                if (KioskOnScreenKeyboard::GetInstance().IsOpen()) {
+                    KioskOnScreenKeyboard::GetInstance().Cancel(); // Over any dialog that holds its field
+                } else if (KioskConfirmModal::GetInstance().IsOpen()) {
                     KioskConfirmModal::GetInstance().Cancel();
                 } else if (IsTopPopupModal()) {
                     ViewCarousel::GetInstance().HandleAction(m_active_tab, action);
@@ -1144,6 +1148,7 @@ void KioskUI::RenderInteractiveShell() {
     }
     ImGui::End();
     ImGui::PopStyleVar();
+    KioskOnScreenKeyboard::GetInstance().EndFrame(); // Its field was not drawn: drop it
 
     RenderToastOverlay(delta_sec);
 }

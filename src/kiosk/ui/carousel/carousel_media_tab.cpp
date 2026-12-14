@@ -11,6 +11,7 @@
 #include "../../ingest/usb_bridge.h"
 #include "../../ingest/media_inspector.h"
 #include "carousel_internal.h"
+#include "../onscreen_keyboard.h"
 #include "logging.h"
 #include "imgui.h"
 
@@ -37,7 +38,7 @@ void ViewCarousel::RenderMediaPoolTab() {
     ImGui::SameLine();
     const float input_w = (std::min)(340.0f, (std::max)(140.0f, ImGui::GetContentRegionAvail().x - 320.0f));
     ImGui::SetNextItemWidth(input_w);
-    ImGui::InputTextWithHint("##AddMediaPath", "Path to .img, .ima, .iso, or .cue file...", m_add_media_path_buf, sizeof(m_add_media_path_buf));
+    KioskInputTextWithHint("##AddMediaPath", "Path to .img, .ima, .iso, or .cue file...", m_add_media_path_buf, sizeof(m_add_media_path_buf));
     ImGui::SameLine();
     if (ImGui::Button("Browse & Add...##MediaPoolBrowse")) {
         OpenFilePicker(m_add_media_path_buf, FilePickerTarget::MEDIA_POOL);
@@ -87,7 +88,7 @@ void ViewCarousel::RenderMediaPoolTab() {
     ImGui::Text("Filter Pool:");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(260.0f);
-    ImGui::InputTextWithHint("##MediaPoolFilter", "Filter by set/group, label, description...", m_media_search_buf, sizeof(m_media_search_buf));
+    KioskInputTextWithHint("##MediaPoolFilter", "Filter by set/group, label, description...", m_media_search_buf, sizeof(m_media_search_buf));
     if (m_media_search_buf[0] != '\0') {
         ImGui::SameLine();
         if (ImGui::SmallButton("Clear##MediaFilterClear")) {
@@ -265,7 +266,7 @@ void ViewCarousel::RenderMediaPoolTab() {
             ImGui::PopStyleColor();
             ImGui::SameLine();
             ImGui::SetNextItemWidth(160.0f);
-            ImGui::InputTextWithHint("##BulkGroupInput", "New or existing group...", m_bulk_group_buf, sizeof(m_bulk_group_buf));
+            KioskInputTextWithHint("##BulkGroupInput", "New or existing group...", m_bulk_group_buf, sizeof(m_bulk_group_buf));
             ImGui::SameLine();
             RenderGroupPickerCombo("##BulkGroupPick", m_bulk_group_buf, sizeof(m_bulk_group_buf), bulk_folder_hint);
             ImGui::SameLine();
@@ -392,17 +393,17 @@ void ViewCarousel::RenderEditMediaModal() {
         ImGui::Text("Set / Group Name:");
         const std::string file_folder_hint = DiskCaddyView::DeriveDefaultMediaGroup(m_edit_media_rec.file_path);
         ImGui::SetNextItemWidth((std::max)(160.0f, ImGui::GetContentRegionAvail().x - 118.0f));
-        ImGui::InputTextWithHint("##EditMediaGroup", "e.g. MS-DOS 6.22, WordPerfect51...", m_edit_media_group_buf, sizeof(m_edit_media_group_buf));
+        KioskInputTextWithHint("##EditMediaGroup", "e.g. MS-DOS 6.22, WordPerfect51...", m_edit_media_group_buf, sizeof(m_edit_media_group_buf));
         ImGui::SameLine();
         RenderGroupPickerCombo("##EditGroupPick", m_edit_media_group_buf, sizeof(m_edit_media_group_buf), file_folder_hint);
 
         ImGui::Text("Disk Label / Title:");
         ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputTextWithHint("##EditMediaTitle", "e.g. Disk 1 - Setup", m_edit_media_title_buf, sizeof(m_edit_media_title_buf));
+        KioskInputTextWithHint("##EditMediaTitle", "e.g. Disk 1 - Setup", m_edit_media_title_buf, sizeof(m_edit_media_title_buf));
 
         ImGui::Text("Description / Subtitle:");
         ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputTextWithHint("##EditMediaSubtitle", "e.g. Bootable Installer Disk 1 of 3", m_edit_media_subtitle_buf, sizeof(m_edit_media_subtitle_buf));
+        KioskInputTextWithHint("##EditMediaSubtitle", "e.g. Bootable Installer Disk 1 of 3", m_edit_media_subtitle_buf, sizeof(m_edit_media_subtitle_buf));
 
         ImGui::Checkbox("Write-Protected (Read-Only)", &m_edit_media_wp);
 
@@ -551,7 +552,7 @@ void ViewCarousel::RenderRenameGroupModal() {
 
         ImGui::Text("New Group Name:");
         ImGui::SetNextItemWidth((std::max)(160.0f, ImGui::GetContentRegionAvail().x - 118.0f));
-        ImGui::InputTextWithHint("##RenameGroupNew", "New or existing group name...", m_rename_group_new_buf, sizeof(m_rename_group_new_buf));
+        KioskInputTextWithHint("##RenameGroupNew", "New or existing group name...", m_rename_group_new_buf, sizeof(m_rename_group_new_buf));
         ImGui::SameLine();
         RenderGroupPickerCombo("##RenameGroupPick", m_rename_group_new_buf, sizeof(m_rename_group_new_buf), folder_hint);
 
