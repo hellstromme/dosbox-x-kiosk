@@ -20,6 +20,7 @@ jobs:
       - name: Run tests with diagnostics
         shell: bash
         run: |
+          set +e
           exe="$(pwd)/bin/Win32/Release SDL2/dosbox-x.exe"
           for filter in '*' 'Kiosk*' '-Kiosk*'; do
             rm -f tests.log gtest.xml
