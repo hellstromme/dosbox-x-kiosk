@@ -12,6 +12,9 @@
 
 namespace {
 const char* const kKeyboardPopupId = "###KioskOnScreenKeyboard";
+// Owns gamepad X while the keyboard is up: ImGui would otherwise take an X tap as its nav-layer
+// toggle and move focus to the title bar's close button, where the next A discards the text
+const ImGuiID kKeyboardKeyOwner = ImHashStr("##KioskOnScreenKeyboardKeys");
 
 // Key rows, at most kKeysPerRow each so a 640-pixel screen fits them; letters follow Shift
 const int kKeyRowCount = 6;
@@ -212,8 +215,10 @@ bool KioskOnScreenKeyboard::Render(ImGuiID field_id, char* buf, size_t buf_size)
         ImGui::SameLine();
         bool done = ImGui::Button("Done", ImVec2(110.0f, 32.0f));
 
-        // Controller shortcuts while the keyboard is up (only ACTION_BACK reaches the kiosk router)
-        if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false)) Backspace();
+        // Controller shortcuts while the keyboard is up (only ACTION_BACK reaches the kiosk router).
+        // Owning X each frame makes ImGui's windowing code ignore its presses from the next frame.
+        ImGui::SetKeyOwner(ImGuiKey_GamepadFaceLeft, kKeyboardKeyOwner);
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, ImGuiInputFlags_None, kKeyboardKeyOwner)) Backspace();
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)) Type(" ");
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false)) done = true;
 

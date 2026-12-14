@@ -5016,6 +5016,20 @@ TEST(KioskWizardTest, ImportedHddPreservesNativeGeometryAndRejectsInvalidBinding
     EXPECT_TRUE(persisted.primary_hdd_chs.empty());
     EXPECT_TRUE(persisted.os_installed);
 
+    // A path the synthesizer cannot quote into IMGMOUNT is refused before anything is saved
+    // (it would otherwise boot without its disk)
+    const size_t machines_before = KioskDatabase::GetInstance().GetAllMachines().size();
+    wiz.Reset();
+    ASSERT_TRUE(wiz.SelectArchetype(KioskArchetypes::DX2_486));
+    wiz.SetDisplayName("Percent Path Rig");
+    wiz.SetBootMode(BootMode::REAL_HDD_BOOT);
+    wiz.SetCreateBlankHddOnDisk(false);
+    wiz.SetPrimaryHddPath(existing_hdd + "%PATH%");
+    std::string id_unsafe;
+    EXPECT_FALSE(wiz.CommitMachine(id_unsafe, err));
+    EXPECT_NE(std::string::npos, err.find("cannot contain")) << err;
+    EXPECT_EQ(machines_before, KioskDatabase::GetInstance().GetAllMachines().size());
+
     // Optional explicit CHS override for imported HDD must be preserved without slider overwrite
     wiz.Reset();
     ASSERT_TRUE(wiz.SelectArchetype(KioskArchetypes::DX2_486));
@@ -6395,6 +6409,23 @@ TEST(KioskOnScreenKeyboardTest, OpensOnlyForGamepadActivationOfAField) {
     EXPECT_NE(field, ImGui::GetCurrentContext()->ActiveId) << "the field is not being edited";
     EXPECT_FALSE(io.WantTextInput);
     EXPECT_TRUE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+
+    // X is Backspace, and only that: a tap must not move focus to the title bar's close button,
+    // where the next A would discard the edit
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceLeft, true);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceLeft, false);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    EXPECT_EQ("ab", osk.GetText());
+    EXPECT_EQ(ImGuiNavLayer_Main, ImGui::GetCurrentContext()->NavLayer) << "X did not toggle the menu layer";
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, true);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    KioskTestPressKey(ImGuiKey_GamepadFaceDown, false);
+    KioskTestTextFieldFrame(ui, buf, sizeof(buf), true, false, field);
+    ASSERT_TRUE(osk.IsOpenFor(field)) << "A after X typed, it did not close the keyboard";
+    osk.Clear();
+    osk.Type("abc");
 
     // Start is Done: the text goes back, and the wrapper reports the change that frame
     osk.Type("D");

@@ -447,6 +447,15 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
     bool created_new_hdd_file = false;
 
     if (m_draft.boot_mode == BootMode::REAL_HDD_BOOT) {
+        // The synthesizer skips a primary HDD it cannot quote into MOUNT/IMGMOUNT: the machine would
+        // boot without its disk. Refuse such a path here, typed or browsed.
+        if (!m_draft.primary_hdd_path.empty() &&
+            !ConfigSynthesizer::IsSafeAutoexecMountPath(m_draft.primary_hdd_path)) {
+            out_error = "The hard disk image path cannot contain quotes, % or control characters: " +
+                        m_draft.primary_hdd_path;
+            m_last_error = out_error;
+            return false;
+        }
         if (m_create_blank_hdd_file) {
             const bool auto_generated_path = m_draft.primary_hdd_path.empty();
             std::string created_chs;

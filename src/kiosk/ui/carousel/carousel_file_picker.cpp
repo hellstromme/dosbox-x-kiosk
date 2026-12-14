@@ -261,7 +261,8 @@ void ViewCarousel::RefreshFilePickerEntries() {
             std::string name = PickerWideToUtf8(ffd.cFileName);
             if (name == "." || name == "..") continue;
             bool is_dir = ((ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
-            if (!is_dir && m_picker_filter_ext && !MatchesFilePickerFilter(name, m_picker_target)) {
+            if (!is_dir && (m_picker_filter_ext || m_picker_target == FilePickerTarget::HDD_IMAGE) &&
+                !MatchesFilePickerFilter(name, m_picker_target)) {
                 continue;
             }
             FilePickerEntry e;
@@ -294,7 +295,8 @@ void ViewCarousel::RefreshFilePickerEntries() {
                 is_dir = S_ISDIR(st.st_mode);
                 sz = is_dir ? 0ULL : static_cast<uint64_t>(st.st_size);
             }
-            if (!is_dir && m_picker_filter_ext && !MatchesFilePickerFilter(name, m_picker_target)) {
+            if (!is_dir && (m_picker_filter_ext || m_picker_target == FilePickerTarget::HDD_IMAGE) &&
+                !MatchesFilePickerFilter(name, m_picker_target)) {
                 continue;
             }
             FilePickerEntry e;
@@ -335,6 +337,10 @@ void ViewCarousel::RenderFilePickerModal() {
 
     auto apply_picked_path = [&](const std::string& picked, bool is_folder) {
         if (is_hdd_mode) {
+            if (is_folder || !MatchesFilePickerFilter(picked, FilePickerTarget::HDD_IMAGE)) {
+                m_picker_status_msg = "Choose a .img, .vhd or .ima hard disk image.";
+                return; // The picker stays open
+            }
             // Hand the file to the wizard; the callback is spent once used
             std::function<void(const std::string&)> on_pick = std::move(m_picker_on_pick);
             m_picker_on_pick = nullptr;
@@ -424,11 +430,11 @@ void ViewCarousel::RenderFilePickerModal() {
             RefreshFilePickerEntries();
         }
         ImGui::SameLine();
-        const char* filter_label = is_media_mode ? "Disk images only"
-                                   : is_hdd_mode ? ".img / .vhd / .ima only"
-                                                 : ".exe / .zip only";
-        if (ImGui::Checkbox(filter_label, &m_picker_filter_ext)) {
-            RefreshFilePickerEntries();
+        if (!is_hdd_mode) { // A hard disk image must be one: its filter cannot be turned off
+            const char* filter_label = is_media_mode ? "Disk images only" : ".exe / .zip only";
+            if (ImGui::Checkbox(filter_label, &m_picker_filter_ext)) {
+                RefreshFilePickerEntries();
+            }
         }
 
         ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
@@ -569,8 +575,10 @@ void ViewCarousel::RenderFilePickerModal() {
                     add_media_batch(single);
                 } else {
                     apply_picked_path(picked, false);
-                    m_show_file_picker = false;
-                    ImGui::CloseCurrentPopup();
+                    if (!is_hdd_mode || !m_picker_on_pick) { // A refused HDD pick keeps the picker open
+                        m_show_file_picker = false;
+                        ImGui::CloseCurrentPopup();
+                    }
                 }
             }
         }
@@ -651,8 +659,10 @@ void ViewCarousel::RenderFilePickerModal() {
                     RefreshFilePickerEntries();
                 } else {
                     apply_picked_path(chosen.full_path, false);
-                    m_show_file_picker = false;
-                    ImGui::CloseCurrentPopup();
+                    if (!is_hdd_mode || !m_picker_on_pick) { // A refused HDD pick keeps the picker open
+                        m_show_file_picker = false;
+                        ImGui::CloseCurrentPopup();
+                    }
                 }
             }
             if (!has_sel) ImGui::EndDisabled();
