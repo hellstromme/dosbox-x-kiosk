@@ -133,11 +133,21 @@ ViewCarousel::MediaAddStatus ViewCarousel::AddMediaFileToPool(
     std::string& out_label,
     const std::string& media_group
 ) {
+    return AddMediaFileToPool(KioskUI::Core().db, KioskUI::Core().usb, file_path, out_label, media_group);
+}
+
+ViewCarousel::MediaAddStatus ViewCarousel::AddMediaFileToPool(
+    KioskDatabase& db,
+    const KioskUsbBridge& usb,
+    const std::string& file_path,
+    std::string& out_label,
+    const std::string& media_group
+) {
     out_label.clear();
     if (file_path.empty()) return MediaAddStatus::INVALID_OR_MISSING;
 
     InspectedMediaInfo info;
-    if (!MediaInspector::InspectMediaFile(KioskUI::Core().usb, file_path, info)) {
+    if (!MediaInspector::InspectMediaFile(usb, file_path, info)) {
         return MediaAddStatus::INVALID_OR_MISSING;
     }
 
@@ -153,7 +163,7 @@ ViewCarousel::MediaAddStatus ViewCarousel::AddMediaFileToPool(
     rec.has_redbook_audio = info.has_redbook_audio;
     out_label = DiskCaddyView::FormatMediaDisplayName(rec);
 
-    if (!KioskUI::Core().db.InsertMedia(rec)) {
+    if (!db.InsertMedia(rec)) {
         return MediaAddStatus::ALREADY_EXISTS;
     }
     return MediaAddStatus::ADDED;
@@ -165,12 +175,40 @@ int ViewCarousel::AddMultipleMediaFilesToPool(
     int& out_failed,
     const std::string& media_group
 ) {
+    return AddMultipleMediaFilesToPool(KioskUI::Core().db, KioskUI::Core().usb, paths, out_already_exists, out_failed,
+                                       media_group);
+}
+
+std::string ViewCarousel::DescribeMediaBatchAdd(int added, int already, int failed, size_t requested) {
+    char msg[192];
+    if (added > 0 && already == 0 && failed == 0) {
+        std::snprintf(msg, sizeof(msg), "Added %d disk image%s to Media Pool.", added, added == 1 ? "" : "s");
+    } else if (added > 0) {
+        std::snprintf(msg, sizeof(msg), "Added %d image%s (%d already in pool, %d unsupported).",
+                      added, added == 1 ? "" : "s", already, failed);
+    } else if (already > 0 && failed == 0) {
+        std::snprintf(msg, sizeof(msg), "%d selected image%s already in Media Pool.", already, already == 1 ? "" : "s");
+    } else {
+        std::snprintf(msg, sizeof(msg), "Could not add selected file%s (unsupported or unreadable).",
+                      requested == 1 ? "" : "s");
+    }
+    return msg;
+}
+
+int ViewCarousel::AddMultipleMediaFilesToPool(
+    KioskDatabase& db,
+    const KioskUsbBridge& usb,
+    const std::vector<std::string>& paths,
+    int& out_already_exists,
+    int& out_failed,
+    const std::string& media_group
+) {
     out_already_exists = 0;
     out_failed = 0;
     int added = 0;
     for (size_t i = 0; i < paths.size(); ++i) {
         std::string label;
-        MediaAddStatus st = AddMediaFileToPool(paths[i], label, media_group);
+        MediaAddStatus st = AddMediaFileToPool(db, usb, paths[i], label, media_group);
         if (st == MediaAddStatus::ADDED) {
             ++added;
         } else if (st == MediaAddStatus::ALREADY_EXISTS) {

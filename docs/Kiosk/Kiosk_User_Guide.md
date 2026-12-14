@@ -90,6 +90,8 @@ The mouse works everywhere. The header has the tabs and **Quick DOS** (boot plai
 
 **Text fields with a controller:** press `A` on a text field to open the on-screen keyboard. Move with the D-pad and press `A` on a key. `X` is Backspace, `Y` is Space and **Shift** switches letter case. **Done** (or `Start`) puts the text in the field. **Cancel** (or `B`) leaves the field as it was. With a keyboard or mouse, type into the field as usual. In the wizard, **Use Existing HDD Image** has **Browse...** to pick the image (`.img`, `.vhd`, `.ima`) without typing its path.
 
+The file picker is the same everywhere. On the appliance it shows only the kiosk's data folder and mounted USB sticks: **Locations** lists them, and **Up** from either goes back to that list. A folder with more than 5,000 entries lists 5,000 of them and ends with *(more entries not shown)*. **Add Selected** and **Add All in Folder** in **Media Pool** add the images in the background: the picker says *"Adding N images..."*, and a toast gives the result.
+
 ### Live emulation (`STATE_EMULATION_RUNNING`)
 
 | Input | Action |

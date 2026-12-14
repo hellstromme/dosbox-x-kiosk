@@ -59,9 +59,12 @@ void SetEmulatorPath(RuntimeCaddyEntry& entry) {
     entry.emulator_path = KioskHost::GetEmulatorPath(entry.media.file_path);
 }
 
+unsigned int g_overlay_inspections = 0; // Inspector calls since start (tests)
+
 void EnrichMediaRecordFromInspector(MediaPoolRecord& media) {
     if (media.file_path.empty()) return;
 
+    ++g_overlay_inspections;
     InspectedMediaInfo info;
     if (MediaInspector::InspectMediaFile(KioskUI::Core().usb, media.file_path, info)) {
         if (media.media_type.empty()) {
@@ -100,6 +103,36 @@ void EnrichMediaRecordFromInspector(MediaPoolRecord& media) {
             media.id.empty() ? media.file_path : media.id
         );
     }
+}
+
+// A Media Pool row: inspected when it was added, so it already has its type, labels and style.
+// Fills what an older row may lack without opening the image; a row with no type is inspected.
+void CompletePoolMediaRecord(MediaPoolRecord& media) {
+    if (media.file_path.empty()) return;
+    if (media.media_type.empty()) {
+        EnrichMediaRecordFromInspector(media);
+        return;
+    }
+    if (media.label_title.empty()) {
+        // As the inspector names an image: its volume label, else its file name without extension
+        if (!media.volume_label.empty()) {
+            media.label_title = media.volume_label;
+        } else {
+            std::string stem = BasenameFromPath(media.file_path);
+            const size_t dot = stem.find_last_of('.');
+            if (dot != std::string::npos && dot > 0) stem.erase(dot);
+            media.label_title = stem;
+        }
+    }
+    if (media.label_subtitle.empty()) {
+        media.label_subtitle = media.has_redbook_audio ? "CD-ROM + Redbook Audio"
+                                                       : MediaInspector::HumanReadableMediaTypeBadge(media.media_type);
+    }
+    media.physical_style = MediaInspector::ResolvePhysicalStyle(
+        media.media_type,
+        media.physical_style,
+        media.id.empty() ? media.file_path : media.id
+    );
 }
 
 bool IsOpticalMediaType(const std::string& media_type) {
@@ -151,6 +184,10 @@ bool RuntimeOverlay::PressArmable(ArmedAction which, uint32_t now_ms) {
 
 void RuntimeOverlay::NoteActivatedItem(unsigned int imgui_id) {
     if (imgui_id != 0 && imgui_id != m_reboot_button_id && imgui_id != m_quit_button_id) Disarm();
+}
+
+unsigned int RuntimeOverlay::GetInspectionCountForTest() {
+    return g_overlay_inspections;
 }
 
 void RuntimeOverlay::OnEnterOverlay() {
@@ -225,14 +262,20 @@ void RuntimeOverlay::OnEnterOverlay() {
                 entry.media.physical_style.clear();
             }
 
-            EnrichMediaRecordFromInspector(entry.media);
+            // A pool row was inspected when it was added: complete it from what it stores. Only a
+            // binding with no pool row behind it opens its file.
+            if (found_media) {
+                CompletePoolMediaRecord(entry.media);
+            } else {
+                EnrichMediaRecordFromInspector(entry.media);
+            }
             SetEmulatorPath(entry);
             m_session_caddy.push_back(entry);
         }
 
         m_global_pool_cache = db.GetAllMedia();
         for (size_t i = 0; i < m_global_pool_cache.size(); ++i) {
-            EnrichMediaRecordFromInspector(m_global_pool_cache[i]);
+            CompletePoolMediaRecord(m_global_pool_cache[i]);
         }
     }
 
