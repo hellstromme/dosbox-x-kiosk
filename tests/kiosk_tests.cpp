@@ -28,6 +28,7 @@
 #include "ui/runtime_overlay.h"
 #include "ui/confirm_modal.h"
 #include "ui/onscreen_keyboard.h"
+#include "ui/ui_label.h"
 #include "kiosk_main.h"
 #include "control.h"
 #include "kiosk_core.h"
@@ -5901,6 +5902,7 @@ TEST(KioskReadabilityTest, ScreensRenderAtEverySizeAndTextGrowsWithTheWindow) {
     ASSERT_GE(io.Fonts->Fonts.Size, 1);
     EXPECT_NE(std::string::npos, std::string(io.Fonts->Fonts[0]->GetDebugName()).find("Open Sans"));
     EXPECT_TRUE(io.Fonts->Fonts[0]->IsGlyphInFont(0x2014)) << "the em dash used in UI text";
+    EXPECT_TRUE(io.Fonts->Fonts[0]->IsGlyphInFont(0x200B)) << "KioskDisplayText's zero-width space";
     EXPECT_FLOAT_EQ(KioskUI::kBaseFontSize, ImGui::GetStyle().FontSizeBase);
 
     const ImVec2 sizes[4] = {ImVec2(640.0f, 480.0f), ImVec2(1280.0f, 720.0f), ImVec2(1920.0f, 1080.0f),
@@ -6756,6 +6758,279 @@ TEST(KioskFilePickerTest, ApplianceRootsKeepThePickerInside) {
 
     carousel.ClearFilePickerRootsForTest();
     carousel.ResetTransientModals();
+}
+
+// Kiosk UI remediation Part I (F15): user text reaches widget labels shown in full ("##" no longer
+// hides the rest), and the ID never depends on it ("Ungrouped" the group vs the synthetic one)
+TEST(KioskUiLabelTest, UserTextShowsInFullWithIdsThatDoNotDependOnIt) {
+    const std::string zwsp = "\xE2\x80\x8B";
+    EXPECT_EQ("Plain name", KioskDisplayText("Plain name"));
+    EXPECT_EQ("C#", KioskDisplayText("C#").substr(0, 2));
+    EXPECT_EQ("C#" + zwsp, KioskDisplayText("C#")) << "a trailing '#' cannot join a following \"###\"";
+    EXPECT_EQ("Disk #" + zwsp + "#2", KioskDisplayText("Disk ##2"));
+    const char* tricky[4] = {"Disk ##2", "Set ###A", "##", "a#b#"};
+    for (int i = 0; i < 4; ++i) {
+        const std::string shown = KioskDisplayText(tricky[i]);
+        EXPECT_EQ(std::string::npos, shown.find("##")) << tricky[i];
+        const std::string label = KioskLabel(tricky[i], "grp", 7);
+        // What ImGui draws: everything up to the ID marker, which is ours
+        const char* end = ImGui::FindRenderedTextEnd(label.c_str());
+        EXPECT_EQ(shown, std::string(label.c_str(), end)) << tricky[i];
+        EXPECT_EQ(ImHashStr("###grp_7"), ImHashStr(label.c_str())) << "the ID is the scope and index only";
+    }
+    EXPECT_EQ(ImHashStr(KioskLabel("Ungrouped", "grp", 0).c_str()), ImHashStr(KioskLabel("Other", "grp", 0).c_str()));
+    EXPECT_NE(ImHashStr(KioskLabel("Ungrouped", "grp", 0).c_str()), ImHashStr(KioskLabel("Ungrouped", "grp", 1).c_str()));
+
+    // The Media Pool tab and the overlay drawer group by those names without trouble
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+    const char* groups[3] = {"Ungrouped", "Set ##2", ""};
+    for (int i = 0; i < 3; ++i) {
+        MediaPoolRecord m;
+        m.id = "media-label-" + std::to_string(i);
+        m.file_path = "/media/label_" + std::to_string(i) + ".img";
+        m.media_type = "FLOPPY_35_1440K";
+        m.label_title = "Disk ##" + std::to_string(i);
+        m.media_group = groups[i];
+        ASSERT_TRUE(KioskDatabase::GetInstance().InsertMedia(m));
+    }
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+    ui.InvalidateCatalogCache();
+    ui.SetActiveTab(KioskHubTab::MEDIA_POOL);
+    RenderShellFrames(ui, 2);
+    EXPECT_EQ(3u, ui.GetCachedMedia().size());
+
+    // Group keys are hashed as bytes: "A###B" and "B" (or "C###B") get different header scopes
+    ui.NewFrame();
+    ImGui::Begin("KeyIdTest");
+    const char* keys[3] = {"A###B", "B", "C###B"};
+    ImGuiID ids[3];
+    for (int k = 0; k < 3; ++k) {
+        KioskPushKeyId(keys[k]);
+        ids[k] = ImGui::GetID("###mp_grp");
+        ImGui::PopID();
+    }
+    ImGui::PushID("A###B");
+    const ImGuiID parsed = ImGui::GetID("###mp_grp");
+    ImGui::PopID();
+    ImGui::PushID("B");
+    EXPECT_EQ(parsed, ImGui::GetID("###mp_grp")) << "what PushID(const char*) did";
+    ImGui::PopID();
+    ImGui::End();
+    ui.RenderFrame();
+    EXPECT_NE(ids[0], ids[1]);
+    EXPECT_NE(ids[0], ids[2]);
+    EXPECT_NE(ids[1], ids[2]);
+    ui.SetActiveTab(KioskHubTab::GAMES);
+    RenderShellFrames(ui, 1);
+    mgr.Shutdown();
+    KioskDatabase::GetInstance().Close();
+}
+
+// Kiosk UI remediation Part I (F16): "Import USB Archive (N)" offers every archive, not only the first
+TEST(KioskUsbImportTest, ImportDialogListsEveryUsbArchive) {
+    ViewCarousel& vc = ViewCarousel::GetInstance();
+    std::vector<UsbArchiveCandidate> archives(3);
+    archives[0].file_path = "/run/media/kiosk/STICK/setup_doom.exe";
+    archives[0].display_name = "setup_doom.exe";
+    archives[1].file_path = "/run/media/kiosk/STICK/keen.zip";
+    archives[2].file_path = "/run/media/kiosk/STICK/duke3d.zip"; // No display name: the file name
+    vc.OpenUsbArchiveImport(archives);
+    EXPECT_EQ(3u, vc.GetImportUsbChoiceCount());
+    EXPECT_EQ(archives[0].file_path, vc.GetImportPath()) << "the first archive is pre-filled";
+    EXPECT_TRUE(vc.SelectImportUsbChoice(2));
+    EXPECT_EQ(archives[2].file_path, vc.GetImportPath());
+    EXPECT_TRUE(vc.SelectImportUsbChoice(1));
+    EXPECT_EQ(archives[1].file_path, vc.GetImportPath());
+    EXPECT_FALSE(vc.SelectImportUsbChoice(3));
+    EXPECT_EQ(archives[1].file_path, vc.GetImportPath());
+    vc.OpenImportModal("APPLICATION");
+    EXPECT_EQ(0u, vc.GetImportUsbChoiceCount()) << "the plain Import button lists no USB archives";
+    vc.OpenUsbArchiveImport(archives);
+    vc.ResetTransientModals();
+    EXPECT_EQ(0u, vc.GetImportUsbChoiceCount());
+    // A path the import box cannot hold is left out rather than cut short
+    std::vector<UsbArchiveCandidate> with_long = archives;
+    with_long.insert(with_long.begin(), UsbArchiveCandidate());
+    with_long[0].file_path = "/run/media/kiosk/STICK/" + std::string(1100, 'x') + ".zip";
+    vc.OpenUsbArchiveImport(with_long);
+    EXPECT_EQ(3u, vc.GetImportUsbChoiceCount());
+    EXPECT_EQ(archives[0].file_path, vc.GetImportPath());
+    vc.ResetTransientModals();
+
+    // The dialog renders its chooser
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+    ui.SetActiveTab(KioskHubTab::MEDIA_POOL);
+    vc.OpenUsbArchiveImport(archives); // After the shell's setup, which closes transient dialogs
+    RenderShellFrames(ui, 2);
+    EXPECT_TRUE(ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId));
+    const ImGuiWindow* import_win = ImGui::FindWindowByName("Import GOG / Steam Archive###KioskImportModal");
+    ASSERT_NE(nullptr, import_win);
+    EXPECT_TRUE(import_win->Active) << "drawn this frame";
+
+    // One archive: no chooser
+    vc.ResetTransientModals();
+    vc.OpenUsbArchiveImport(std::vector<UsbArchiveCandidate>(archives.begin(), archives.begin() + 1));
+    EXPECT_EQ(1u, vc.GetImportUsbChoiceCount());
+    EXPECT_EQ(archives[0].file_path, vc.GetImportPath());
+    vc.ResetTransientModals();
+    RenderShellFrames(ui, 1);
+    ui.SetActiveTab(KioskHubTab::GAMES);
+    mgr.Shutdown();
+    KioskDatabase::GetInstance().Close();
+}
+
+// Kiosk UI remediation Part I (F17): Back clears the error; the Integrated DOS host folder and the
+// hard disk image path are separate; the config preview shows the installer media
+TEST(KioskWizardTest, BackClearsTheErrorAndEachBootModeKeepsItsOwnPath) {
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+    ViewWizard& wiz = ViewWizard::GetInstance();
+    wiz.Reset();
+    ASSERT_TRUE(wiz.SelectArchetype(KioskArchetypes::DX2_486));
+
+    // Back (Esc / B / Backspace) clears an error about the step it leaves
+    ASSERT_TRUE(wiz.SetStep(WizardStep::STEP_OS_STORAGE));
+    EXPECT_FALSE(wiz.SetCustomHddChsOverride("not chs"));
+    ASSERT_FALSE(wiz.GetLastError().empty());
+    EXPECT_TRUE(wiz.HandleAction(KioskInputAction::ACTION_BACK));
+    EXPECT_TRUE(wiz.GetLastError().empty());
+
+    // The paths
+    wiz.SetBootMode(BootMode::INTEGRATED_DOS);
+    wiz.SetPrimaryHddPath("C:/kiosk/games");
+    EXPECT_EQ("C:/kiosk/games", wiz.GetDraftMachine().primary_hdd_path);
+    wiz.SetBootMode(BootMode::REAL_HDD_BOOT);
+    EXPECT_EQ("", wiz.GetDraftMachine().primary_hdd_path) << "a host folder is not a disk image";
+    wiz.SetPrimaryHddPath("C:/kiosk/machines/rig.img");
+    wiz.SetBootMode(BootMode::INTEGRATED_DOS);
+    EXPECT_EQ("C:/kiosk/games", wiz.GetDraftMachine().primary_hdd_path);
+    std::string err;
+    ASSERT_TRUE(wiz.SelectOSDistribution("MSDOS_622", err)) << err;
+    EXPECT_EQ(BootMode::REAL_HDD_BOOT, wiz.GetDraftMachine().boot_mode);
+    EXPECT_EQ("C:/kiosk/machines/rig.img", wiz.GetDraftMachine().primary_hdd_path);
+
+    // The preview mounts and boots the installer media the machine will be created with
+    MediaPoolRecord floppy;
+    floppy.id = "media-wiz-preview-a";
+    floppy.file_path = "C:/kiosk/media/dos622_disk1.img";
+    floppy.media_type = "FLOPPY_35_1440K";
+    floppy.label_title = "MS-DOS 6.22 Disk 1";
+    ASSERT_TRUE(KioskDatabase::GetInstance().InsertMedia(floppy));
+    KioskUI& ui = KioskUI::GetInstance();
+    ASSERT_TRUE(ui.InitializeContext());
+    ui.InvalidateCatalogCache();
+    RenderShellFrames(ui, 1);
+    EXPECT_EQ(std::string::npos, wiz.BuildConfigPreview().find("dos622_disk1.img"));
+    wiz.SetInstallerFloppyMediaId(floppy.id);
+    const std::string preview = wiz.BuildConfigPreview();
+    EXPECT_NE(std::string::npos, preview.find("dos622_disk1.img")) << preview;
+    EXPECT_NE(std::string::npos, preview.find("BOOT -l a")) << "a new machine boots its installer first\n" << preview;
+    // An existing image counts as installed (CommitMachine): it boots C:, as the launch will
+    wiz.SetCreateBlankHddOnDisk(false);
+    const std::string existing = wiz.BuildConfigPreview();
+    EXPECT_EQ(std::string::npos, existing.find("BOOT -l a")) << existing;
+    EXPECT_NE(std::string::npos, existing.find("BOOT -l c")) << existing;
+    wiz.SetCreateBlankHddOnDisk(true);
+    EXPECT_NE(std::string::npos, wiz.BuildConfigPreview().find("BOOT -l a")) << "blank again: the installer";
+    // Drawn every frame: the media reads behind it run only when the bindings change
+    const int builds = wiz.GetPreviewInputBuildCountForTest();
+    wiz.BuildConfigPreview();
+    wiz.BuildConfigPreview();
+    EXPECT_EQ(builds, wiz.GetPreviewInputBuildCountForTest());
+    wiz.SetInstallerFloppyMediaId("");
+    wiz.BuildConfigPreview();
+    EXPECT_EQ(builds + 1, wiz.GetPreviewInputBuildCountForTest());
+    // ...or when Settings changes the USB DOCUMENTS auto-mount (it decides MOUNT E)
+    KioskConfigRecord cfg;
+    ASSERT_TRUE(KioskDatabase::GetInstance().GetConfig(cfg));
+    cfg.auto_mount_usb_docs = !cfg.auto_mount_usb_docs;
+    ASSERT_TRUE(KioskDatabase::GetInstance().UpdateConfig(cfg));
+    ui.InvalidateCatalogCache();
+    RenderShellFrames(ui, 1);
+    ASSERT_EQ(cfg.auto_mount_usb_docs, ui.GetCachedConfig().auto_mount_usb_docs);
+    wiz.BuildConfigPreview();
+    EXPECT_EQ(builds + 2, wiz.GetPreviewInputBuildCountForTest());
+
+    wiz.Reset();
+    mgr.Shutdown();
+    KioskDatabase::GetInstance().Close();
+}
+
+// Kiosk UI remediation Part I (F18): the carousel glide is time-based, the same at any frame rate
+TEST(KioskCarouselTest, ScrollEasingIsTheSameAtAnyFrameRate) {
+    // One 60 Hz frame moves as the old fixed 0.22 did
+    EXPECT_NEAR(22.0f, ViewCarousel::EaseScrollToward(0.0f, 100.0f, 1.0f / 60.0f), 0.5f);
+    EXPECT_EQ(10.0f, ViewCarousel::EaseScrollToward(10.0f, 100.0f, 0.0f)) << "no time, no move";
+    EXPECT_EQ(100.0f, ViewCarousel::EaseScrollToward(99.7f, 100.0f, 0.0f)) << "snaps within half a pixel";
+    EXPECT_LT(ViewCarousel::EaseScrollToward(0.0f, 1000.0f, 5.0f), 1000.0f) << "a stall is not a jump";
+    const int rates[3] = {30, 60, 144};
+    float after_quarter_second[3];
+    for (int r = 0; r < 3; ++r) {
+        float x = 0.0f;
+        const int frames = rates[r] / 4;
+        for (int f = 0; f < frames; ++f) x = ViewCarousel::EaseScrollToward(x, 400.0f, 1.0f / static_cast<float>(rates[r]));
+        after_quarter_second[r] = x;
+    }
+    EXPECT_NEAR(after_quarter_second[0], after_quarter_second[1], 4.0f);
+    EXPECT_NEAR(after_quarter_second[1], after_quarter_second[2], 4.0f);
+}
+
+// Kiosk UI remediation Part I (F19): "already in the pool" only when it is; another failure says so
+TEST(KioskMediaPoolTest, InsertFailuresOtherThanDuplicatesAreNotAlreadyExists) {
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    KioskDatabase& db = KioskDatabase::GetInstance();
+    MediaPoolRecord m;
+    m.id = "media-dup-1";
+    m.file_path = "/media/dup.img";
+    m.media_type = "FLOPPY_35_1440K";
+    m.label_title = "Dup";
+    bool already = true;
+    EXPECT_TRUE(db.InsertMedia(m, &already));
+    EXPECT_FALSE(already);
+    EXPECT_FALSE(db.InsertMedia(m, &already));
+    EXPECT_TRUE(already) << "same id and path";
+    MediaPoolRecord same_path = m;
+    same_path.id = "media-dup-2";
+    EXPECT_FALSE(db.InsertMedia(same_path, &already));
+    EXPECT_TRUE(already) << "same path";
+    MediaPoolRecord bad = m;
+    bad.id = "media-bad-type";
+    bad.file_path = "/media/bad.img";
+    bad.media_type = "NOT_A_TYPE";
+    EXPECT_FALSE(db.InsertMedia(bad, &already));
+    EXPECT_FALSE(already) << "a CHECK failure is not a duplicate";
+
+    // Through the pool add: a database that refuses the row is NOT_SAVED
+    const std::string img = KioskHost::GetSessionDispatchImagePath() + ".not_saved.img";
+    {
+        std::vector<uint8_t> zeros(1474560u, 0);
+        KioskTestOfstream f(img.c_str(), std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(zeros.data()), static_cast<std::streamsize>(zeros.size()));
+    }
+    std::string label;
+    EXPECT_EQ(ViewCarousel::MediaAddStatus::ADDED,
+              ViewCarousel::AddMediaFileToPool(db, KioskUsbBridge::GetInstance(), img, label, ""));
+    EXPECT_EQ(ViewCarousel::MediaAddStatus::ALREADY_EXISTS,
+              ViewCarousel::AddMediaFileToPool(db, KioskUsbBridge::GetInstance(), img, label, ""));
+    db.Close();
+    EXPECT_EQ(ViewCarousel::MediaAddStatus::NOT_SAVED,
+              ViewCarousel::AddMediaFileToPool(db, KioskUsbBridge::GetInstance(), img, label, ""));
+    KioskHost::RemoveFile(img);
+
+    EXPECT_EQ("Added 1 image; 2 could not be saved (database error).", ViewCarousel::DescribeMediaBatchAdd(1, 0, 0, 3, 2));
+    EXPECT_EQ("Could not save 1 image to Media Pool (database error).", ViewCarousel::DescribeMediaBatchAdd(0, 0, 0, 1, 1));
+    EXPECT_EQ("2 selected images already in Media Pool.", ViewCarousel::DescribeMediaBatchAdd(0, 2, 0, 2, 0));
 }
 
 // Kiosk UI remediation Part H (F13): "Add Selected" / "Add All in Folder" inspect and insert on

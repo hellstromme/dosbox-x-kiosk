@@ -163,8 +163,9 @@ ViewCarousel::MediaAddStatus ViewCarousel::AddMediaFileToPool(
     rec.has_redbook_audio = info.has_redbook_audio;
     out_label = DiskCaddyView::FormatMediaDisplayName(rec);
 
-    if (!db.InsertMedia(rec)) {
-        return MediaAddStatus::ALREADY_EXISTS;
+    bool already = false;
+    if (!db.InsertMedia(rec, &already)) {
+        return already ? MediaAddStatus::ALREADY_EXISTS : MediaAddStatus::NOT_SAVED;
     }
     return MediaAddStatus::ADDED;
 }
@@ -179,9 +180,18 @@ int ViewCarousel::AddMultipleMediaFilesToPool(
                                        media_group);
 }
 
-std::string ViewCarousel::DescribeMediaBatchAdd(int added, int already, int failed, size_t requested) {
+std::string ViewCarousel::DescribeMediaBatchAdd(int added, int already, int failed, size_t requested, int not_saved) {
     char msg[192];
-    if (added > 0 && already == 0 && failed == 0) {
+    if (not_saved > 0) {
+        // The database refused them: not the files' fault, so not "unsupported"
+        if (added > 0) {
+            std::snprintf(msg, sizeof(msg), "Added %d image%s; %d could not be saved (database error).",
+                          added, added == 1 ? "" : "s", not_saved);
+        } else {
+            std::snprintf(msg, sizeof(msg), "Could not save %d image%s to Media Pool (database error).",
+                          not_saved, not_saved == 1 ? "" : "s");
+        }
+    } else if (added > 0 && already == 0 && failed == 0) {
         std::snprintf(msg, sizeof(msg), "Added %d disk image%s to Media Pool.", added, added == 1 ? "" : "s");
     } else if (added > 0) {
         std::snprintf(msg, sizeof(msg), "Added %d image%s (%d already in pool, %d unsupported).",

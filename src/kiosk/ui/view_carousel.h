@@ -16,6 +16,7 @@
 
 class KioskDatabase;
 class KioskUsbBridge;
+struct UsbArchiveCandidate;
 
 struct ImDrawList;
 
@@ -63,8 +64,9 @@ public:
 
     enum class MediaAddStatus {
         ADDED = 0,
-        ALREADY_EXISTS,
-        INVALID_OR_MISSING
+        ALREADY_EXISTS,     // The path is already in the pool
+        INVALID_OR_MISSING, // Not a readable floppy or CD image
+        NOT_SAVED           // Inspected, but the database refused the row (not a duplicate)
     };
 
     static std::vector<CatalogItemRecord> FilterAndSortCatalogItems(
@@ -86,8 +88,22 @@ public:
                                              std::string& out_label, const std::string& media_group);
     static int AddMultipleMediaFilesToPool(KioskDatabase& db, const KioskUsbBridge& usb, const std::vector<std::string>& paths,
                                            int& out_already_exists, int& out_failed, const std::string& media_group);
-    // The picker's toast after a batch add
-    static std::string DescribeMediaBatchAdd(int added, int already_in_pool, int failed, size_t requested);
+    // The picker's toast after a batch add; not_saved counts files the database refused
+    static std::string DescribeMediaBatchAdd(int added, int already_in_pool, int failed, size_t requested,
+                                             int not_saved = 0);
+    // The carousel's scroll glide toward target: time-based (dt in seconds), so it moves the same
+    // at any frame rate; snaps once within half a pixel
+    static float EaseScrollToward(float current, float target, float dt);
+
+    // The "Import GOG / Steam" buttons (Games / Applications / Media Pool): the dialog with no
+    // USB chooser
+    void OpenImportModal(const std::string& item_type);
+    // "Import USB Archive (N)": opens the import dialog on the first archive; with several, the
+    // dialog lists them all and SelectImportUsbChoice() picks another
+    void OpenUsbArchiveImport(const std::vector<UsbArchiveCandidate>& archives);
+    bool SelectImportUsbChoice(size_t index);
+    size_t GetImportUsbChoiceCount() const { return m_import_usb_choices.size(); }
+    std::string GetImportPath() const { return m_import_path_buf; }
 
     // Batch "Add Selected" / "Add All in Folder": one MUST_FINISH job on the job worker inspects
     // and inserts the files, then posts DescribeMediaBatchAdd() as a notice. False (nothing
@@ -266,6 +282,11 @@ private:
     int m_import_target_machine_idx = 0;
     std::string m_import_item_type = "GAME";
     std::string m_import_status_msg;
+    struct ImportUsbChoice {
+        std::string path;
+        std::string label;
+    };
+    std::vector<ImportUsbChoice> m_import_usb_choices; // Set by OpenUsbArchiveImport()
 
     // In-Kiosk Dear ImGui file/folder picker state (no OS dialogs, stays fullscreen)
     bool m_show_file_picker = false;

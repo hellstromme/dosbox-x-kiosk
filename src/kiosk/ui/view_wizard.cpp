@@ -6,12 +6,14 @@
 #include "kiosk_ui.h"
 #include "view_disk_caddy.h"
 #include "onscreen_keyboard.h"
+#include "ui_label.h"
 #include "view_carousel.h"
 #include "../kiosk_main.h"
 #include "../kiosk_db.h"
 #include "../kiosk_host.h"
 #include "../machine/archetypes.h"
 #include "../machine/config_synthesizer.h"
+#include "../ingest/usb_bridge.h"
 #include "../fs/fat_volume.h"
 #include "logging.h"
 #include "imgui.h"
@@ -101,6 +103,7 @@ void ViewWizard::Reset() {
 
     std::snprintf(m_name_buf, sizeof(m_name_buf), "%s", m_draft.display_name.c_str());
     m_hdd_path_buf[0] = '\0';
+    m_host_dir_buf[0] = '\0';
     m_custom_chs_buf[0] = '\0';
 }
 
@@ -179,6 +182,8 @@ void ViewWizard::SetDisplayName(const std::string& name) {
 
 void ViewWizard::SetBootMode(BootMode boot_mode) {
     m_draft.boot_mode = boot_mode;
+    // Each mode keeps its own path: an Integrated DOS host folder is not a hard disk image
+    m_draft.primary_hdd_path = (boot_mode == BootMode::INTEGRATED_DOS) ? m_host_dir_buf : m_hdd_path_buf;
 }
 
 bool ViewWizard::SelectOSDistribution(const std::string& os_id, std::string& out_error) {
@@ -199,7 +204,7 @@ bool ViewWizard::SelectOSDistribution(const std::string& os_id, std::string& out
         return false;
     }
     m_draft.os_id = os.id;
-    m_draft.boot_mode = BootMode::REAL_HDD_BOOT;
+    SetBootMode(BootMode::REAL_HDD_BOOT);
     if (os.recommended_hdd_mb > 0) {
         m_hdd_size_mb = os.recommended_hdd_mb;
     }
@@ -267,8 +272,13 @@ bool ViewWizard::SetCustomHddChsOverride(const std::string& chs) {
 }
 
 void ViewWizard::SetPrimaryHddPath(const std::string& path) {
+    // The current mode's path: the host folder (Integrated DOS) or the hard disk image
     m_draft.primary_hdd_path = path;
-    std::snprintf(m_hdd_path_buf, sizeof(m_hdd_path_buf), "%s", path.c_str());
+    if (m_draft.boot_mode == BootMode::INTEGRATED_DOS) {
+        std::snprintf(m_host_dir_buf, sizeof(m_host_dir_buf), "%s", path.c_str());
+    } else {
+        std::snprintf(m_hdd_path_buf, sizeof(m_hdd_path_buf), "%s", path.c_str());
+    }
 }
 
 std::string ViewWizard::ComputeHddChsGeometry(int size_mb) {
@@ -554,10 +564,11 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
 }
 
 bool ViewWizard::HandleAction(KioskInputAction action) {
-    if (action == KioskInputAction::ACTION_BACK) {
-        if (m_step == WizardStep::STEP_IDENTITY_BOOT) { m_step = WizardStep::STEP_ARCHETYPE; return true; }
-        if (m_step == WizardStep::STEP_OS_STORAGE)    { m_step = WizardStep::STEP_IDENTITY_BOOT; return true; }
-        if (m_step == WizardStep::STEP_REVIEW_CREATE) { m_step = WizardStep::STEP_OS_STORAGE; return true; }
+    if (action == KioskInputAction::ACTION_BACK && m_step != WizardStep::STEP_ARCHETYPE) {
+        // As "< Back" does: the error was about the step being left (WizardStep is 0..3 in order)
+        m_step = static_cast<WizardStep>(static_cast<int>(m_step) - 1);
+        m_last_error.clear();
+        return true;
     }
     return false;
 }
@@ -668,8 +679,8 @@ void ViewWizard::RenderStep2IdentityBoot() {
     if (is_integrated) {
         ImGui::TextUnformatted("Optional Host C: Directory Path:");
         ImGui::SetNextItemWidth((std::min)(480.0f, ImGui::GetContentRegionAvail().x));
-        if (KioskInputTextWithHint("##WizHddPath", "Leave blank for automatic default path...", m_hdd_path_buf, sizeof(m_hdd_path_buf))) {
-            m_draft.primary_hdd_path = m_hdd_path_buf;
+        if (KioskInputTextWithHint("##WizHostDir", "Leave blank for automatic default path...", m_host_dir_buf, sizeof(m_host_dir_buf))) {
+            m_draft.primary_hdd_path = m_host_dir_buf;
         }
     } else {
         ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
@@ -837,7 +848,7 @@ void ViewWizard::RenderStep3OsStorage() {
             if (pool[i].id == m_installer_floppy_media_id) cur_floppy = DiskCaddyView::FormatMediaDisplayName(pool[i]);
             if (pool[i].id == m_installer_cd_media_id) cur_cd = DiskCaddyView::FormatMediaDisplayName(pool[i]);
         }
-        if (ImGui::BeginCombo("Drive A: Floppy", cur_floppy.c_str())) {
+        if (ImGui::BeginCombo("Drive A: Floppy", KioskDisplayText(cur_floppy).c_str())) {
             if (ImGui::Selectable("(None)##flp_none", m_installer_floppy_media_id.empty())) {
                 m_installer_floppy_media_id.clear();
             }
@@ -845,7 +856,7 @@ void ViewWizard::RenderStep3OsStorage() {
                 if (pool[i].media_type.find("FLOPPY") != std::string::npos) {
                     ImGui::PushID(static_cast<int>(i));
                     const std::string disp = DiskCaddyView::FormatMediaDisplayName(pool[i]);
-                    if (ImGui::Selectable(disp.c_str(), m_installer_floppy_media_id == pool[i].id)) {
+                    if (ImGui::Selectable(KioskDisplayText(disp).c_str(), m_installer_floppy_media_id == pool[i].id)) {
                         m_installer_floppy_media_id = pool[i].id;
                     }
                     ImGui::PopID();
@@ -854,7 +865,7 @@ void ViewWizard::RenderStep3OsStorage() {
             ImGui::EndCombo();
         }
         ImGui::SetNextItemWidth(combo_w);
-        if (ImGui::BeginCombo("Drive D: CD-ROM", cur_cd.c_str())) {
+        if (ImGui::BeginCombo("Drive D: CD-ROM", KioskDisplayText(cur_cd).c_str())) {
             if (ImGui::Selectable("(None)##cd_none", m_installer_cd_media_id.empty())) {
                 m_installer_cd_media_id.clear();
             }
@@ -862,7 +873,7 @@ void ViewWizard::RenderStep3OsStorage() {
                 if (pool[i].media_type == "CDROM_ISO" || pool[i].media_type == "CDROM_CUE") {
                     ImGui::PushID(static_cast<int>(i));
                     const std::string disp = DiskCaddyView::FormatMediaDisplayName(pool[i]);
-                    if (ImGui::Selectable(disp.c_str(), m_installer_cd_media_id == pool[i].id)) {
+                    if (ImGui::Selectable(KioskDisplayText(disp).c_str(), m_installer_cd_media_id == pool[i].id)) {
                         m_installer_cd_media_id = pool[i].id;
                     }
                     ImGui::PopID();
@@ -901,16 +912,62 @@ void ViewWizard::RenderStep4ReviewCreate() {
 
     ImGui::Spacing();
     if (ImGui::CollapsingHeader("Synthesized DOSBox-X Config Preview")) {
-        MachineRecord preview_draft = m_draft;
-        if (preview_draft.boot_mode == BootMode::REAL_HDD_BOOT && m_create_blank_hdd_file && preview_draft.primary_hdd_path.empty()) {
-            preview_draft.primary_hdd_path = "<auto_generated_hdd_c.img>";
-        }
-        const std::string preview = ConfigSynthesizer::GetInstance().SynthesizeConfig(
-            preview_draft, nullptr, {}, KioskUI::Manager().BuildAutoexecInputs({}));
+        const std::string preview = BuildConfigPreview();
         ImGui::BeginChild("##WizConfPreview", ImVec2(-1.0f, 125.0f), true);
         ImGui::TextUnformatted(preview.c_str());
         ImGui::EndChild();
     }
+}
+
+std::string ViewWizard::BuildConfigPreview() const {
+    MachineRecord preview_draft = m_draft;
+    if (preview_draft.boot_mode == BootMode::REAL_HDD_BOOT && m_create_blank_hdd_file && preview_draft.primary_hdd_path.empty()) {
+        preview_draft.primary_hdd_path = "<auto_generated_hdd_c.img>";
+    }
+    if (preview_draft.boot_mode == BootMode::REAL_HDD_BOOT) {
+        // As CommitMachine records it: an existing image is taken as installed, a new blank one is not
+        preview_draft.os_installed = !m_create_blank_hdd_file;
+    }
+    // The installer media the machine is created with (CommitMachine binds them to A: and D:)
+    std::vector<CaddyBindingRecord> caddy;
+    const std::vector<MediaPoolRecord>& pool = KioskUI::GetInstance().GetCachedMedia();
+    auto add_binding = [&](const std::string& media_id, const char* drive) {
+        if (media_id.empty()) return;
+        for (size_t i = 0; i < pool.size(); ++i) {
+            if (pool[i].id != media_id) continue;
+            CaddyBindingRecord b;
+            b.machine_id = preview_draft.id;
+            b.media_id = media_id;
+            b.target_drive = drive;
+            b.slot_order = 1;
+            b.resolved_file_path = pool[i].file_path;
+            b.resolved_media_type = pool[i].media_type;
+            b.resolved_label = pool[i].label_title;
+            caddy.push_back(b);
+            return;
+        }
+    };
+    add_binding(m_installer_floppy_media_id, "A");
+    add_binding(m_installer_cd_media_id, "D");
+    // What BuildAutoexecInputs reads: the bindings' media, the USB mounts and the "auto-mount the
+    // USB DOCUMENTS folder as E:" setting (the shell's cached config, reloaded when Settings saves)
+    std::string key = std::to_string(KioskUI::Core().usb.GetChangeRevision()) +
+                      (KioskUI::GetInstance().GetCachedConfig().auto_mount_usb_docs ? "|docs" : "|nodocs");
+    for (size_t i = 0; i < caddy.size(); ++i) {
+        key += '\n' + caddy[i].target_drive + '|' + caddy[i].media_id + '|' + caddy[i].resolved_file_path + '|' +
+               caddy[i].resolved_media_type;
+    }
+    if (m_preview_input_builds == 0 || key != m_preview_inputs_key) {
+        m_preview_inputs = KioskUI::Manager().BuildAutoexecInputs(caddy);
+        m_preview_inputs_key = key;
+        ++m_preview_input_builds;
+    }
+    AutoexecInputs inputs = m_preview_inputs;
+    // A new hard disk machine has no OS yet, so with installer media its first boot starts the
+    // installer (as SynthesizeAndPrepareLaunch decides for a machine-only launch)
+    inputs.boot_installer_media = preview_draft.boot_mode == BootMode::REAL_HDD_BOOT && !preview_draft.os_installed &&
+                                  !caddy.empty();
+    return ConfigSynthesizer::GetInstance().SynthesizeConfig(preview_draft, nullptr, caddy, inputs);
 }
 
 void ViewWizard::Render() {

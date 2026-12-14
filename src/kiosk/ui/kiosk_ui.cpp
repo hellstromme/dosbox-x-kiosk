@@ -10,6 +10,7 @@
 #include "runtime_overlay.h"
 #include "confirm_modal.h"
 #include "onscreen_keyboard.h"
+#include "ui_label.h"
 #include "font_open_sans.h"
 #include "../kiosk_main.h"
 #include "../kiosk_context.h"
@@ -874,10 +875,10 @@ void KioskUI::RenderSettingsTab() {
             }
         }
         ImGui::SetNextItemWidth(280.0f);
-        if (ImGui::BeginCombo("Target Machine", cur_mach.c_str())) {
+        if (ImGui::BeginCombo("Target Machine", KioskDisplayText(cur_mach).c_str())) {
             for (size_t i = 0; i < m_cached_machines.size(); ++i) {
                 ImGui::PushID(static_cast<int>(i));
-                if (ImGui::Selectable(m_cached_machines[i].display_name.c_str(),
+                if (ImGui::Selectable(KioskDisplayText(m_cached_machines[i].display_name).c_str(),
                                       m_cached_machines[i].id == m_settings_draft.default_target_uuid)) {
                     m_settings_draft.default_target_uuid = m_cached_machines[i].id;
                 }
@@ -894,10 +895,10 @@ void KioskUI::RenderSettingsTab() {
             }
         }
         ImGui::SetNextItemWidth(280.0f);
-        if (ImGui::BeginCombo("Target Catalog Item", cur_item.c_str())) {
+        if (ImGui::BeginCombo("Target Catalog Item", KioskDisplayText(cur_item).c_str())) {
             for (size_t i = 0; i < m_cached_items.size(); ++i) {
                 ImGui::PushID(static_cast<int>(i));
-                if (ImGui::Selectable(m_cached_items[i].title.c_str(),
+                if (ImGui::Selectable(KioskDisplayText(m_cached_items[i].title).c_str(),
                                       m_cached_items[i].id == m_settings_draft.default_target_uuid)) {
                     m_settings_draft.default_target_uuid = m_cached_items[i].id;
                 }

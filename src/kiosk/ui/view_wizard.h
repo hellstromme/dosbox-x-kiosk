@@ -3,6 +3,7 @@
 
 #include "../kiosk_types.h"
 #include "input_router.h"
+#include "../machine/config_synthesizer.h"
 #include <string>
 #include <vector>
 
@@ -55,6 +56,9 @@ public:
 
     const MachineRecord& GetDraftMachine() const { return m_draft; }
     const std::string& GetLastError() const { return m_last_error; }
+    // What step 4's "Synthesized DOSBox-X Config Preview" shows, installer media included
+    std::string BuildConfigPreview() const;
+    int GetPreviewInputBuildCountForTest() const { return m_preview_input_builds; }
 
     // Where a new machine's HDD image goes: the host data root's machines folder
     std::string GenerateDefaultHddPath(const std::string& machine_name, const std::string& machine_id) const;
@@ -80,8 +84,16 @@ private:
     std::string m_last_error;
 
     char m_name_buf[128] = {0};
-    char m_hdd_path_buf[512] = {0};
+    char m_hdd_path_buf[512] = {0};  // REAL_HDD_BOOT: the hard disk image
+    char m_host_dir_buf[512] = {0};  // INTEGRATED_DOS: the host folder mounted as C:
     char m_custom_chs_buf[48] = {0};
+
+    // BuildConfigPreview runs every frame while the preview is open: the autoexec inputs (database
+    // and media reads) are rebuilt only when the installer bindings, the USB mounts or the USB
+    // DOCUMENTS auto-mount setting change
+    mutable std::string m_preview_inputs_key;
+    mutable AutoexecInputs m_preview_inputs;
+    mutable int m_preview_input_builds = 0;
 };
 
 #endif // DOSBOX_KIOSK_VIEW_WIZARD_H

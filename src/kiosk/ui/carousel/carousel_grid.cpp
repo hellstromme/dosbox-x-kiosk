@@ -251,6 +251,17 @@ void ViewCarousel::DrawProceduralMachineCase(
     draw_list->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), border_col, 8.0f, 0, is_focused ? 3.0f : 1.5f);
 }
 
+float ViewCarousel::EaseScrollToward(float current, float target, float dt) {
+    // 1 - exp(-k dt) of the gap per frame: k = 15/s glides as the old 0.22 per 60 Hz frame did,
+    // but takes the same time at 30, 60 or 144 Hz. A long stall (dt over 0.25 s) is not a jump.
+    static const float kRatePerSecond = 15.0f;
+    if (dt > 0.25f) dt = 0.25f;
+    float next = current;
+    if (dt > 0.0f) next += (target - current) * (1.0f - std::exp(-kRatePerSecond * dt));
+    if (std::fabs(target - next) < 0.5f) next = target;
+    return next;
+}
+
 void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& selected_idx, std::string& selected_id,
                                          float& scroll_offset) {
     KioskUI& ui = KioskUI::GetInstance();
@@ -285,9 +296,7 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
     ImGui::PopStyleColor();
     ImGui::SameLine();
     if (ImGui::Button("Import GOG / Steam")) {
-        m_show_import_modal = true;
-        m_import_item_type = item_type.empty() ? "GAME" : item_type;
-        m_import_status_msg.clear();
+        OpenImportModal(item_type.empty() ? "GAME" : item_type);
     }
 
     ImGui::Spacing();
@@ -347,10 +356,7 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
     const float spacing = 22.0f;
     const float step_w = card_w + spacing;
     const float target_scroll = static_cast<float>(selected_idx) * step_w;
-    scroll_offset += (target_scroll - scroll_offset) * 0.22f;
-    if (std::fabs(target_scroll - scroll_offset) < 0.5f) {
-        scroll_offset = target_scroll;
-    }
+    scroll_offset = EaseScrollToward(scroll_offset, target_scroll, ImGui::GetIO().DeltaTime);
 
     // Cover-flow strip area
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -525,10 +531,7 @@ void ViewCarousel::RenderMachinesTab() {
     const float spacing = 22.0f;
     const float step_w = card_w + spacing;
     const float target_scroll = static_cast<float>(m_selected_machine_idx) * step_w;
-    m_machine_scroll_offset += (target_scroll - m_machine_scroll_offset) * 0.22f;
-    if (std::fabs(target_scroll - m_machine_scroll_offset) < 0.5f) {
-        m_machine_scroll_offset = target_scroll;
-    }
+    m_machine_scroll_offset = EaseScrollToward(m_machine_scroll_offset, target_scroll, ImGui::GetIO().DeltaTime);
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     ImGui::BeginChild("##MachinesStrip", ImVec2(avail.x, 240.0f), false, ImGuiWindowFlags_NoScrollbar);
