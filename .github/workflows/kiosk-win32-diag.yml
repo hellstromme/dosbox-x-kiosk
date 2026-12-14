@@ -17,25 +17,15 @@ jobs:
         run: |
           msbuild -m vs/dosbox-x.sln -t:dosbox-x:Rebuild -p:Configuration="Release SDL2" -p:Platform=Win32 -v:minimal
           contrib\windows\installer\PatchPE.exe bin\Win32\"Release SDL2"\dosbox-x.exe
-      - name: Run each kiosk test on its own
-        shell: bash
+      - name: Catch the abort in a debugger
+        shell: pwsh
         run: |
-          set +e
-          exe="$(pwd)/bin/Win32/Release SDL2/dosbox-x.exe"
-          grep -E '^\s*TEST(_F)?\(' tests/kiosk_tests.cpp | sed -E 's/^\s*TEST(_F)?\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+).*/\2.\3/' > kiosk_tests.txt
-          echo "$(wc -l < kiosk_tests.txt) kiosk tests"
-          bad=0
-          while read -r t; do
-            rm -f gtest.xml
-            "$exe" -tests --gtest_filter="$t" --gtest_output=xml:gtest.xml -set waitonerror=false -set logfile=tests.log > out.txt 2>&1
-            rc=$?
-            if [ $rc -ne 0 ]; then
-              bad=$((bad+1))
-              printf '%s: exit %d (0x%08X)\n' "$t" $rc $rc
-              grep -v "Unknown option" out.txt | tail -20
-              [ -f gtest.xml ] && grep -A8 "<failure" gtest.xml | head -30
-              tail -20 tests.log 2>/dev/null
-            fi
-          done < kiosk_tests.txt
-          echo "$bad kiosk test(s) failed or aborted on their own"
-          [ $bad -eq 0 ]
+          $cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\cdb.exe" -ErrorAction SilentlyContinue
+          if (-not $cdb) { $cdb = Get-ChildItem -Recurse "C:\Program Files (x86)\Windows Kits" -Filter cdb.exe -ErrorAction SilentlyContinue | Where-Object FullName -like "*x86*" | Select-Object -First 1 }
+          Write-Host "cdb: $($cdb.FullName)"
+          $exe = "$pwd\bin\Win32\Release SDL2\dosbox-x.exe"
+          foreach ($t in "KioskWatchdogTest.ResolvesPreviewAndRendersAllShellStatesHeadless", "KioskHostTest.DataPartitionRepairIsAnnouncedOncePerBoot") {
+            Write-Host "===== $t"
+            $cmds = 'sxd *; bp dosbox_x!_wassert "du poi(@esp+4); du poi(@esp+8); ? poi(@esp+c); kb 40; q"; bp dosbox_x!abort "kb 40; q"; g; kb 40; q'
+            & $cdb.FullName -y "$pwd\bin\Win32\Release SDL2" -lines -c $cmds $exe -tests "--gtest_filter=$t" -set waitonerror=false -set logfile=tests.log 2>&1 | Select-String -NotMatch "^(ModLoad|Symbol search|Executable search)" | Select-Object -Last 80
+          }
