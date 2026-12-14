@@ -1,0 +1,34 @@
+# Temporary: diagnoses the Win32 "Release SDL2" unit-test failure on the upstream sync PR. Remove before merging.
+name: Kiosk Win32 SDL2 test diagnostics
+on:
+  push:
+    branches: [claude/project-thread-nr5oq0]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: microsoft/setup-msbuild@v3
+      - name: Build Win32 Release SDL2
+        shell: pwsh
+        run: |
+          msbuild -m vs/dosbox-x.sln -t:dosbox-x:Rebuild -p:Configuration="Release SDL2" -p:Platform=Win32 -v:minimal
+          contrib\windows\installer\PatchPE.exe bin\Win32\"Release SDL2"\dosbox-x.exe
+      - name: Run tests with diagnostics
+        shell: bash
+        run: |
+          exe="$(pwd)/bin/Win32/Release SDL2/dosbox-x.exe"
+          for filter in '*' 'Kiosk*' '-Kiosk*'; do
+            rm -f tests.log gtest.xml
+            echo "===== filter: $filter"
+            "$exe" -tests --gtest_filter="$filter" --gtest_output=xml:gtest.xml -set waitonerror=false -set logfile=tests.log > out.txt 2>&1
+            rc=$?
+            printf 'exit code: %d (0x%08X)\n' $rc $rc
+            echo "--- stdout/stderr"; cat out.txt || true
+            echo "--- tests.log"; tail -50 tests.log 2>/dev/null || true
+            echo "--- gtest.xml failures / counts"
+            if [ -f gtest.xml ]; then head -3 gtest.xml; grep -B2 -A6 "<failure" gtest.xml | head -80; else echo "(no gtest.xml)"; fi
+          done
