@@ -15,6 +15,7 @@
 #include "../machine/config_synthesizer.h"
 #include "../ingest/usb_bridge.h"
 #include "../fs/fat_volume.h"
+#include "../fs/win9x_precopy.h"
 #include "logging.h"
 #include "imgui.h"
 
@@ -456,6 +457,31 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
     m_draft.id = GenerateMachineUuid(m_draft.display_name);
     bool created_new_hdd_file = false;
 
+    // WIN9X_CAB_PRECOPY: Setup runs from C:\\WIN9X on a disk prepared here, so the install never asks
+    // for the CD. It needs the CD image (the source of the files) and a new blank disk.
+    std::string precopy_iso_path;
+    int hdd_size_mb = m_hdd_size_mb;
+    if (m_draft.boot_mode == BootMode::REAL_HDD_BOOT && m_create_blank_hdd_file && !m_draft.os_id.empty() &&
+        !m_installer_cd_media_id.empty()) {
+        OSDistributionRecord strategy_os;
+        MediaPoolRecord cd_media;
+        if (db.GetOSDistribution(m_draft.os_id, strategy_os) && db.GetMedia(m_installer_cd_media_id, cd_media) &&
+            KioskChooseInstallPath(strategy_os.install_strategy, true) == KioskInstallPath::WIN9X_PRECOPY) {
+            std::string why_not;
+            if (!KioskProbeWin9xPrecopy(cd_media.file_path, why_not)) {
+                // Not every CD can be pre-copied: boot its installer as any other OS CD
+                LOG_MSG("KIOSK Wizard: Windows pre-copy install not possible (%s); booting the installer instead",
+                        why_not.c_str());
+            } else {
+                precopy_iso_path = cd_media.file_path;
+            }
+            if (!precopy_iso_path.empty()) {
+            // The disk is FAT16 (the CD's DOS boot sector cannot boot FAT32): at most 2 GB
+            if (hdd_size_mb > kWin9xPrecopyMaxDiskMb) hdd_size_mb = kWin9xPrecopyMaxDiskMb;
+            }
+        }
+    }
+
     if (m_draft.boot_mode == BootMode::REAL_HDD_BOOT) {
         // The synthesizer skips a primary HDD it cannot quote into MOUNT/IMGMOUNT: the machine would
         // boot without its disk. Refuse such a path here, typed or browsed.
@@ -478,13 +504,13 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
                         m_draft.id = GenerateMachineUuid(m_draft.display_name);
                     }
                     m_draft.primary_hdd_path = GenerateDefaultHddPath(m_draft.display_name, m_draft.id);
-                    st = CreateBlankHddImageEx(m_draft.primary_hdd_path, m_hdd_size_mb, created_chs);
+                    st = CreateBlankHddImageEx(m_draft.primary_hdd_path, hdd_size_mb, created_chs);
                     if (st != HddCreateStatus::ALREADY_EXISTS) {
                         break;
                     }
                 }
             } else {
-                st = CreateBlankHddImageEx(m_draft.primary_hdd_path, m_hdd_size_mb, created_chs);
+                st = CreateBlankHddImageEx(m_draft.primary_hdd_path, hdd_size_mb, created_chs);
             }
 
             if (st == HddCreateStatus::ALREADY_EXISTS) {
@@ -500,6 +526,21 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
             m_draft.primary_hdd_chs = created_chs;
             m_draft.os_installed = false;
             created_new_hdd_file = true;
+            if (!precopy_iso_path.empty()) {
+                const KioskPrecopyResult prep = KioskPrepareWin9xDisk(precopy_iso_path, m_draft.primary_hdd_path);
+                if (!prep.ok) {
+                    KioskHost::RemoveFile(m_draft.primary_hdd_path);
+                    if (auto_generated_path) m_draft.primary_hdd_path.clear();
+                    out_error = "Could not prepare the Windows setup disk: " + prep.error;
+                    m_last_error = out_error;
+                    return false;
+                }
+                // The disk now boots DOS and starts Setup: boot C:, not the installer media
+                m_draft.os_installed = true;
+                LOG_MSG("KIOSK Wizard: Windows setup files copied from %s (%u files, %llu bytes)",
+                        prep.source_folder.c_str(), static_cast<unsigned>(prep.files_copied),
+                        static_cast<unsigned long long>(prep.bytes_copied));
+            }
         } else {
             // Importing an existing HDD image: require existing file & validated optional CHS override
             if (m_draft.primary_hdd_path.empty()) {
@@ -919,6 +960,25 @@ void ViewWizard::RenderStep4ReviewCreate() {
     }
 }
 
+bool ViewWizard::UsesWin9xPrecopyInstall() const {
+    // The review step asks every frame: read the catalog only when the OS or the CD changes
+    const std::string key = m_draft.os_id + "|" + m_installer_cd_media_id + (m_create_blank_hdd_file ? "|b" : "|e");
+    if (key != m_precopy_key) {
+        m_precopy_key = key;
+        m_precopy_install = false;
+        KioskDatabase& db = KioskUI::Core().db;
+        OSDistributionRecord os;
+        if (m_create_blank_hdd_file && !m_draft.os_id.empty() && !m_installer_cd_media_id.empty() && db.IsOpen() &&
+            db.GetOSDistribution(m_draft.os_id, os)) {
+            MediaPoolRecord cd;
+            std::string why_not;
+            m_precopy_install = KioskChooseInstallPath(os.install_strategy, true) == KioskInstallPath::WIN9X_PRECOPY &&
+                                db.GetMedia(m_installer_cd_media_id, cd) && KioskProbeWin9xPrecopy(cd.file_path, why_not);
+        }
+    }
+    return m_precopy_install;
+}
+
 std::string ViewWizard::BuildConfigPreview() const {
     MachineRecord preview_draft = m_draft;
     if (preview_draft.boot_mode == BootMode::REAL_HDD_BOOT && m_create_blank_hdd_file && preview_draft.primary_hdd_path.empty()) {
@@ -926,7 +986,8 @@ std::string ViewWizard::BuildConfigPreview() const {
     }
     if (preview_draft.boot_mode == BootMode::REAL_HDD_BOOT) {
         // As CommitMachine records it: an existing image is taken as installed, a new blank one is not
-        preview_draft.os_installed = !m_create_blank_hdd_file;
+        // (a disk prepared for the Windows 9x pre-copy install boots its own DOS: it holds an OS)
+        preview_draft.os_installed = !m_create_blank_hdd_file || UsesWin9xPrecopyInstall();
     }
     // The installer media the machine is created with (CommitMachine binds them to A: and D:)
     std::vector<CaddyBindingRecord> caddy;

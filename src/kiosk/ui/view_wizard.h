@@ -59,6 +59,9 @@ public:
     // What step 4's "Synthesized DOSBox-X Config Preview" shows, installer media included
     std::string BuildConfigPreview() const;
     int GetPreviewInputBuildCountForTest() const { return m_preview_input_builds; }
+    // The chosen OS asks for WIN9X_CAB_PRECOPY and a CD is attached: the new disk is prepared on the
+    // host (boot files, AUTOEXEC.BAT, C:\\WIN9X) and boots straight into Setup
+    bool UsesWin9xPrecopyInstall() const;
 
     // Where a new machine's HDD image goes: the host data root's machines folder
     std::string GenerateDefaultHddPath(const std::string& machine_name, const std::string& machine_id) const;
@@ -94,6 +97,8 @@ private:
     mutable std::string m_preview_inputs_key;
     mutable AutoexecInputs m_preview_inputs;
     mutable int m_preview_input_builds = 0;
+    mutable std::string m_precopy_key;
+    mutable bool m_precopy_install = false;
 };
 
 #endif // DOSBOX_KIOSK_VIEW_WIZARD_H
