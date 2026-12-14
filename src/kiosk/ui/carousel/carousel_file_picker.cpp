@@ -366,7 +366,8 @@ void ViewCarousel::ListFilePickerDirectory(const std::string& dir, FilePickerTar
             truncated = true;
         }
     };
-    // Folders fill the listing first: once they reach the cap, nothing read later can show
+    // Folders fill the listing first: once they reach the cap, nothing read later can show, so the
+    // scan stops at the next eligible entry, which is the one left out (an exact fit is not truncated)
     auto full = [&]() { return dirs.size() >= max_entries; };
     auto finish = [&]() {
         out.swap(dirs);
@@ -388,6 +389,10 @@ void ViewCarousel::ListFilePickerDirectory(const std::string& dir, FilePickerTar
         if (name == "." || name == "..") continue;
         const bool is_dir = ((ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
         if (!is_dir && filter_on && !MatchesFilePickerFilter(name, target)) continue;
+        if (full()) {
+            truncated = true;
+            break;
+        }
         FilePickerEntry e;
         e.name = name;
         e.full_path = PickerJoin(dir, name);
@@ -397,7 +402,7 @@ void ViewCarousel::ListFilePickerDirectory(const std::string& dir, FilePickerTar
         sz.HighPart = ffd.nFileSizeHigh;
         e.size_bytes = is_dir ? 0ULL : sz.QuadPart; // The find data has it: no extra call
         keep(e);
-    } while (!full() && FindNextFileW(h, &ffd));
+    } while (FindNextFileW(h, &ffd));
     FindClose(h);
     finish();
 #else
@@ -430,7 +435,7 @@ void ViewCarousel::ListFilePickerDirectory(const std::string& dir, FilePickerTar
             if (!is_dir && !S_ISREG(st.st_mode)) continue;
         }
         if (!is_dir && filter_on && !MatchesFilePickerFilter(name, target)) continue;
-        if ((is_dir ? dirs : files).size() >= max_entries) {
+        if ((is_dir ? dirs : files).size() >= max_entries || full()) {
             truncated = true; // That bucket is full: no stat for an entry that is not listed
             if (full()) break;
             continue;

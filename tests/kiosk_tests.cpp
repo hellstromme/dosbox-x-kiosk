@@ -6667,6 +6667,17 @@ TEST(KioskFilePickerTest, ListingUsesEntryTypesAndCapsItsLength) {
     EXPECT_EQ(2u, out.size());
     EXPECT_TRUE(truncated);
     EXPECT_TRUE(out[0].is_dir);
+    // Only folders: the scan stops once they fill the cap, but still notices the one left out;
+    // an exact fit is not truncated
+    const std::string dirs_only = base + kKioskTestSep + "sub";
+    ASSERT_TRUE(KioskHost::EnsureDirectoryRecursive(dirs_only + kKioskTestSep + "d1"));
+    ASSERT_TRUE(KioskHost::EnsureDirectoryRecursive(dirs_only + kKioskTestSep + "d2"));
+    ViewCarousel::ListFilePickerDirectory(dirs_only, Target::MEDIA_POOL, false, 1, out, truncated);
+    EXPECT_EQ(1u, out.size());
+    EXPECT_TRUE(truncated) << "a second folder was left out";
+    ViewCarousel::ListFilePickerDirectory(dirs_only, Target::MEDIA_POOL, false, 2, out, truncated);
+    EXPECT_EQ(2u, out.size());
+    EXPECT_FALSE(truncated) << "both folders fit";
     ViewCarousel::ListFilePickerDirectory(base + kKioskTestSep + "no_such_dir", Target::MEDIA_POOL, true, 5000, out,
                                           truncated);
     EXPECT_TRUE(out.empty());
