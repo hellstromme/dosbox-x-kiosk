@@ -114,6 +114,8 @@ bool Direct3D_using(void);
 void UpdateSDLDrawDBCSTexture(Bitu code);
 unsigned char prevc = 0;
 
+extern bool RestrictDOSBoxXMenu;
+
 /* top level menu ("") */
 static const char *def_menu__toplevel[] =
 {
@@ -356,6 +358,7 @@ static const char *def_menu_video_frameskip[] =
 };
 
 /* video prevent capture menu ("VideoPreventCaptureMenu") */
+#if defined(WIN32) || defined(MACOSX)
 static const char *def_menu_video_preventcapture[] =
 {
     "prevcap_none",
@@ -363,6 +366,7 @@ static const char *def_menu_video_preventcapture[] =
     "prevcap_invisible",
     NULL
 };
+#endif
 
 /* video scaler menu ("VideoRatioMenu") */
 static const char *def_menu_video_ratio[] =
@@ -1936,7 +1940,7 @@ void ConstructMenu(void) {
 
     {
         const DOSBoxMenu::item_handle_t drvMenuID = mainMenu.get_item("DriveMenu").get_master_id();
-        char name[128],tmp[64];
+        char name[128];
 
         /* Additional menus for IDE-only device mounts */
         for (unsigned int ide=0;ide < MAX_IDE_CONTROLLERS;ide++) {
@@ -2206,7 +2210,7 @@ void DOSBox_NoMenu(void) {
 
 void ToggleMenu(bool pressed) {
     /* prevent removing the menu in 3Dfx mode */
-    if (GFX_GetPreventFullscreen())
+    if (GFX_GetPreventFullscreen() || RestrictDOSBoxXMenu)
         return;
 
     menu.resizeusing=true;

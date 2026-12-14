@@ -9,8 +9,8 @@
        folder and write their output to OUT\*.TXT; the outputs must be identical.
     3. Side effects (HEAD only): with LOCALAPPDATA, APPDATA, TEMP and TMP pointed at an empty
        folder, a run creates no DOSBox-Kiosk folder and no kiosk_* file, and logs no "KIOSK:" line.
-    Build the baseline from the fork point in a separate worktree, e.g.
-        git worktree add C:\code\dosbox-x-base 997f616e0
+    Build the baseline from the upstream base (upstream-footprint.ps1 $Base) in a separate worktree, e.g.
+        git worktree add C:\code\dosbox-x-base 05b0cfa68
     and compare like with like (Debug SDL2 against Debug SDL2, Debug against Debug).
     Exit code 0 when nothing differs.
 #>

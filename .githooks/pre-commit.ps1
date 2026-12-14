@@ -236,7 +236,7 @@ foreach ($file in $stagedFiles) {
     }
 }
 
-# 7. Rule 6: Upstream footprint. Files that exist in upstream DOSBox-X (the fork point 997f616e0)
+# 7. Rule 6: Upstream footprint. Files that exist in upstream DOSBox-X (the upstream base 05b0cfa68, last merged from upstream; see AGENTS.md §4)
 # may differ from it only inside #if defined(C_KIOSK) (Makefile.am: if C_KIOSK), apart from the
 # lines in .githooks/upstream-footprint-allow.txt, so non-kiosk builds compile upstream's code.
 $footprintOut = @(& "$PSScriptRoot/upstream-footprint.ps1" -Staged)
