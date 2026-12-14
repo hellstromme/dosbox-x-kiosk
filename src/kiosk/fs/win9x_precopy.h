@@ -94,6 +94,9 @@ FilesystemType KioskChooseFatTypeForImage(uint64_t image_sectors, FilesystemType
 bool KioskFormatPartitionedFatImage(const std::string& image_path, const KioskFormatOptions& options,
                                     std::string& out_error);
 
+// Folder on C: that receives the setup files
+extern const char* const kWin9xSetupTargetFolder;   // "WIN9X"
+
 // ----------------------------------------------------------------------------
 // DOS boot files taken from the CD's own boot floppy
 // ----------------------------------------------------------------------------
@@ -103,7 +106,7 @@ struct KioskWin9xBootFiles {
 };
 bool KioskExtractWin9xBootFiles(const KioskIso9660Reader& iso, KioskWin9xBootFiles& out, std::string& out_error);
 // C:\AUTOEXEC.BAT of the prepared disk: runs C:\WIN9X\SETUP.EXE /is /nm
-std::string KioskBuildWin9xSetupAutoexec();
+std::string KioskBuildWin9xSetupAutoexec(const std::string& folder = kWin9xSetupTargetFolder);
 
 // ----------------------------------------------------------------------------
 // Pre-copy
@@ -130,8 +133,6 @@ typedef std::function<bool(const KioskPrecopyProgress&)> KioskPrecopyProgressFn;
 // Largest disk (MB) the DOS-bootable FAT16 layout can hold: 64 sectors of 512 bytes per cluster
 const int kWin9xPrecopyMaxDiskMb = 2040;
 
-// Folder on C: that receives the setup files
-extern const char* const kWin9xSetupTargetFolder;   // "WIN9X"
 
 // Copies the setup folder of the CD image into <target_folder> of the formatted hard disk
 // image, preserving the folder tree, and commits it as one atomic change.

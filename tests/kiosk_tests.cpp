@@ -14432,6 +14432,7 @@ std::vector<uint8_t> BuildWin98TestIso(bool with_setup, std::vector<uint8_t>* ou
     f.filename_8_3 = "CONFIG.SYS";  f.data = PatternBytes(20, 4);    files.push_back(f);
     std::vector<uint8_t> floppy;
     EXPECT_TRUE(BootInjector::GetInstance().BuildFat12ImageInMemory(files, floppy));
+    for (size_t i = 62; i < 510; ++i) floppy[i] = static_cast<uint8_t>(0xA0 + i); // A loader to transplant
     if (out_floppy) *out_floppy = floppy;
 
     std::vector<uint8_t> iso(static_cast<size_t>(kFloppyLba + 720U + 4U) * 2048U, 0);
@@ -14555,6 +14556,35 @@ TEST(KioskWin9xPrecopyTest, ProbeAcceptsABootableCdAndExplainsWhyNotOtherwise) {
     EXPECT_FALSE(KioskProbeWin9xPrecopy(path, why));
     EXPECT_NE(std::string::npos, why.find("bootable"));
     std::remove(path.c_str());
+}
+
+TEST(KioskWin9xPrecopyTest, MalformedBootFloppyAndBadGeometryAreRefused) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_mal";
+    // A boot floppy whose loader area is all zero cannot boot anything
+    std::vector<uint8_t> iso = BuildWin98TestIso(true);
+    const size_t floppy_off = 30U * 2048U;
+    std::memset(&iso[floppy_off + 62], 0, 448);
+    ASSERT_TRUE(WriteTestFile(base + ".iso", iso));
+    std::string why;
+    EXPECT_FALSE(KioskProbeWin9xPrecopy(base + ".iso", why));
+    EXPECT_NE(std::string::npos, why.find("loader"));
+
+    ASSERT_TRUE(CreateZeroImage(base + ".img", 20));
+    KioskFormatOptions opt;
+    opt.heads = 0;
+    EXPECT_FALSE(KioskFormatPartitionedFatImage(base + ".img", opt, why));
+    opt.heads = 16;
+    opt.sectors_per_track = 64;
+    EXPECT_FALSE(KioskFormatPartitionedFatImage(base + ".img", opt, why));
+    std::remove((base + ".iso").c_str());
+    std::remove((base + ".img").c_str());
+}
+
+TEST(KioskWin9xPrecopyTest, AutoexecFollowsTheSetupFolder) {
+    EXPECT_NE(std::string::npos, KioskBuildWin9xSetupAutoexec().find("CD \\WIN9X"));
+    const std::string other = KioskBuildWin9xSetupAutoexec("INSTALL");
+    EXPECT_NE(std::string::npos, other.find("CD \\INSTALL\r\n"));
+    EXPECT_EQ(std::string::npos, other.find("WIN9X"));
 }
 
 TEST(KioskWin9xPrecopyTest, IsoReaderRefusesNonIso) {

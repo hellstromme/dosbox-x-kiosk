@@ -152,6 +152,7 @@ bool CollectIsoFiles(const KioskIso9660Reader& iso, const std::string& iso_dir, 
     std::vector<KioskIsoEntry> entries;
     if (!iso.ListDirectory(iso_dir, entries)) return false;
     for (size_t i = 0; i < entries.size(); ++i) {
+        if (files.size() + dirs.size() >= 4096U) return false; // Checked before every append
         const std::string rel = rel_dir.empty() ? entries[i].name : rel_dir + "/" + entries[i].name;
         if (entries[i].is_directory) {
             dirs.push_back(rel);
@@ -351,6 +352,10 @@ bool KioskFormatPartitionedFatImage(const std::string& image_path, const KioskFo
         out_error = "The disk image already has a partition table; refusing to format it";
         return false;
     }
+    if (options.heads < 1 || options.heads > 255 || options.sectors_per_track < 1 || options.sectors_per_track > 63) {
+        out_error = "Invalid disk geometry (heads 1-255, sectors per track 1-63)";
+        return false;
+    }
     FilesystemType fs = KioskChooseFatTypeForImage(total, options.fs_type);
     if (!options.boot_code.empty()) {
         // The FAT12/16 boot code cannot boot a FAT32 volume
@@ -539,6 +544,10 @@ bool KioskExtractWin9xBootFiles(const KioskIso9660Reader& iso, KioskWin9xBootFil
         return false;
     }
     out.boot_code.assign(image.begin() + 62, image.begin() + 510);
+    if (std::all_of(out.boot_code.begin(), out.boot_code.end(), [](uint8_t b) { return b == 0; })) {
+        out_error = "The CD's boot floppy has an empty boot sector loader";
+        return false;
+    }
     for (size_t i = 0; i < sizeof(kWin9xBootFileNames) / sizeof(kWin9xBootFileNames[0]); ++i) {
         FatDirEntry e;
         std::vector<uint8_t> data;
@@ -566,12 +575,12 @@ bool KioskExtractWin9xBootFiles(const KioskIso9660Reader& iso, KioskWin9xBootFil
     return true;
 }
 
-std::string KioskBuildWin9xSetupAutoexec() {
+std::string KioskBuildWin9xSetupAutoexec(const std::string& folder) {
     // Setup records the folder it was started from as its source path (SourcePath), so the files
     // are found on C: and the CD is only a fallback. Lines use CR LF as DOS expects.
     return "@ECHO OFF\r\n"
-           "PATH C:\\;C:\\" + std::string(kWin9xSetupTargetFolder) + "\r\n"
-           "CD \\" + std::string(kWin9xSetupTargetFolder) + "\r\n"
+           "PATH C:\\;C:\\" + folder + "\r\n"
+           "CD \\" + folder + "\r\n"
            "SETUP.EXE /is /nm\r\n";
 }
 
@@ -631,7 +640,7 @@ KioskPrecopyResult KioskWin9xPrecopy(const std::string& iso_path, const std::str
                 return result;
             }
         }
-        const std::string autoexec = KioskBuildWin9xSetupAutoexec();
+        const std::string autoexec = KioskBuildWin9xSetupAutoexec(target_folder);
         if (!vol.AddFile(KioskFatVolume::kRootDir, "AUTOEXEC.BAT",
                          std::vector<uint8_t>(autoexec.begin(), autoexec.end()), false, err)) {
             result.error = "Cannot write AUTOEXEC.BAT to the hard disk: " + err;
