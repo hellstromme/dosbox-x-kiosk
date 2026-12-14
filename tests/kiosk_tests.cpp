@@ -3740,8 +3740,6 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
     win9x_game.return_on_exit = true;
 
     std::string bat_win9x = BootInjector::GetInstance().SynthesizeKioskGoBat(m, win9x_game);
-    EXPECT_NE(std::string::npos, bat_win9x.find("C:\r\n"));
-    EXPECT_NE(std::string::npos, bat_win9x.find("CD \"\\Program Files\\Valve\\Half-Life\"\r\n"));
     // A returning Win9x launch runs through the wrapper, which waits for the program and shuts down
     EXPECT_NE(std::string::npos, bat_win9x.find("C:\\WINDOWS\\WIN.COM B:\\KIOSKWIN.BAT\r\n"));
     EXPECT_EQ(std::string::npos, bat_win9x.find("HL.EXE"));

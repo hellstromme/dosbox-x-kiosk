@@ -447,9 +447,11 @@ std::string BootInjector::SynthesizeKioskWinBat(const CatalogItemRecord& item) c
         return std::string();
     }
 
-    // Runs inside a Windows 9x DOS box. START /W blocks until the program (and a launcher that
-    // hands off to it) ends; SHExitWindowsEx 1 then shuts Windows down, which on APM guests
-    // powers the machine off and so reaches the kiosk's shutdown trap.
+    // Runs inside a Windows 9x DOS box. START /W blocks until the process it starts exits; it
+    // does not wait for children that process starts, so a launcher stub that hands off to the
+    // real title and exits would shut Windows down early (known limitation, see the Phase 9
+    // plan). SHExitWindowsEx 1 then shuts Windows down, which on APM guests powers the machine
+    // off and so reaches the kiosk's shutdown trap.
     std::ostringstream ss;
     ss << "@ECHO OFF\r\n";
     AppendChangeDirectory(ss, launch);
