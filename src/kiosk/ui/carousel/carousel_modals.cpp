@@ -617,7 +617,13 @@ void ViewCarousel::OpenImportModal(const std::string& item_type) {
 
 void ViewCarousel::OpenUsbArchiveImport(const std::vector<UsbArchiveCandidate>& archives) {
     OpenImportModal("GAME");
+    int too_long = 0;
     for (size_t i = 0; i < archives.size(); ++i) {
+        // The path box holds what Start Import uses: a path that does not fit is left out, not cut
+        if (archives[i].file_path.size() >= sizeof(m_import_path_buf)) {
+            ++too_long;
+            continue;
+        }
         ImportUsbChoice c;
         c.path = archives[i].file_path;
         c.label = archives[i].display_name;
@@ -629,10 +635,15 @@ void ViewCarousel::OpenUsbArchiveImport(const std::vector<UsbArchiveCandidate>& 
     }
     std::snprintf(m_import_path_buf, sizeof(m_import_path_buf), "%s",
                   m_import_usb_choices.empty() ? "" : m_import_usb_choices[0].path.c_str());
+    if (too_long > 0) {
+        m_import_status_msg = std::to_string(too_long) + (too_long == 1 ? " archive's" : " archives'") +
+                              " path on USB is too long to import.";
+    }
 }
 
 bool ViewCarousel::SelectImportUsbChoice(size_t index) {
     if (index >= m_import_usb_choices.size()) return false;
+    if (m_import_usb_choices[index].path.size() >= sizeof(m_import_path_buf)) return false; // Kept out at open
     std::snprintf(m_import_path_buf, sizeof(m_import_path_buf), "%s", m_import_usb_choices[index].path.c_str());
     m_import_status_msg.clear();
     return true;

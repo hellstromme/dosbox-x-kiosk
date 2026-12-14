@@ -13,6 +13,7 @@
 #include "../kiosk_host.h"
 #include "../machine/archetypes.h"
 #include "../machine/config_synthesizer.h"
+#include "../ingest/usb_bridge.h"
 #include "../fs/fat_volume.h"
 #include "logging.h"
 #include "imgui.h"
@@ -923,8 +924,9 @@ std::string ViewWizard::BuildConfigPreview() const {
     if (preview_draft.boot_mode == BootMode::REAL_HDD_BOOT && m_create_blank_hdd_file && preview_draft.primary_hdd_path.empty()) {
         preview_draft.primary_hdd_path = "<auto_generated_hdd_c.img>";
     }
-    if (preview_draft.boot_mode == BootMode::REAL_HDD_BOOT && !m_create_blank_hdd_file) {
-        preview_draft.os_installed = true; // As CommitMachine: an existing image is taken as installed
+    if (preview_draft.boot_mode == BootMode::REAL_HDD_BOOT) {
+        // As CommitMachine records it: an existing image is taken as installed, a new blank one is not
+        preview_draft.os_installed = !m_create_blank_hdd_file;
     }
     // The installer media the machine is created with (CommitMachine binds them to A: and D:)
     std::vector<CaddyBindingRecord> caddy;
@@ -947,7 +949,17 @@ std::string ViewWizard::BuildConfigPreview() const {
     };
     add_binding(m_installer_floppy_media_id, "A");
     add_binding(m_installer_cd_media_id, "D");
-    AutoexecInputs inputs = KioskUI::Manager().BuildAutoexecInputs(caddy);
+    std::string key = std::to_string(KioskUI::Core().usb.GetChangeRevision());
+    for (size_t i = 0; i < caddy.size(); ++i) {
+        key += '\n' + caddy[i].target_drive + '|' + caddy[i].media_id + '|' + caddy[i].resolved_file_path + '|' +
+               caddy[i].resolved_media_type;
+    }
+    if (m_preview_input_builds == 0 || key != m_preview_inputs_key) {
+        m_preview_inputs = KioskUI::Manager().BuildAutoexecInputs(caddy);
+        m_preview_inputs_key = key;
+        ++m_preview_input_builds;
+    }
+    AutoexecInputs inputs = m_preview_inputs;
     // A new hard disk machine has no OS yet, so with installer media its first boot starts the
     // installer (as SynthesizeAndPrepareLaunch decides for a machine-only launch)
     inputs.boot_installer_media = preview_draft.boot_mode == BootMode::REAL_HDD_BOOT && !preview_draft.os_installed &&

@@ -195,8 +195,8 @@ void ViewCarousel::RenderMediaPoolTab() {
         const float avail_w = ImGui::GetContentRegionAvail().x;
         const int cols = (std::max)(1, static_cast<int>(avail_w / 184.0f));
 
-        // The group's IDs come from its stored key ("" for the synthetic "Ungrouped"), pushed as
-        // an ID (no label parsing); the title is shown in full. A group the user named
+        // The group's IDs come from its stored key ("" for the synthetic "Ungrouped"), hashed as
+        // plain bytes (KioskPushKeyId: no "###" parsing); the title is shown in full. A group the user named
         // "Ungrouped", or one with "##" in its name, keeps its own header.
         auto render_group_cards = [&](const std::string& grp_title, const std::string& raw_group_key, const std::vector<const MediaPoolRecord*>& items) {
             if (items.empty()) return;
@@ -204,7 +204,7 @@ void ViewCarousel::RenderMediaPoolTab() {
             std::snprintf(count, sizeof(count), " (%u image%s)", static_cast<unsigned int>(items.size()),
                           items.size() == 1 ? "" : "s");
             ImGui::PushID(raw_group_key.empty() ? "mp_ungrouped" : "mp_group");
-            ImGui::PushID(raw_group_key.c_str());
+            KioskPushKeyId(raw_group_key);
             const std::string hdr = KioskDisplayText(grp_title + count) + "###mp_grp";
             if (ImGui::CollapsingHeader(hdr.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
                 if (ImGui::SmallButton("Rename / Merge Group...##mp_ren")) {

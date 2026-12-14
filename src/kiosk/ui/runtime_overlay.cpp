@@ -942,7 +942,7 @@ void RuntimeOverlay::RenderGlobalMediaPoolDrawer() {
                                      const std::vector<size_t>& indices) {
             if (indices.empty()) return;
             ImGui::PushID(grp_key.empty() ? "ovl_ungrouped" : "ovl_group");
-            ImGui::PushID(grp_key.c_str());
+            KioskPushKeyId(grp_key);
             const std::string hdr = KioskDisplayText(grp_name + " (" + std::to_string(indices.size()) + ")") +
                                     "###ovl_pool";
             const bool open = ImGui::CollapsingHeader(hdr.c_str(), ImGuiTreeNodeFlags_DefaultOpen);

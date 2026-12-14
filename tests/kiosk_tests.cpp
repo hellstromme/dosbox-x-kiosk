@@ -6802,6 +6802,28 @@ TEST(KioskUiLabelTest, UserTextShowsInFullWithIdsThatDoNotDependOnIt) {
     ui.SetActiveTab(KioskHubTab::MEDIA_POOL);
     RenderShellFrames(ui, 2);
     EXPECT_EQ(3u, ui.GetCachedMedia().size());
+
+    // Group keys are hashed as bytes: "A###B" and "B" (or "C###B") get different header scopes
+    ui.NewFrame();
+    ImGui::Begin("KeyIdTest");
+    const char* keys[3] = {"A###B", "B", "C###B"};
+    ImGuiID ids[3];
+    for (int k = 0; k < 3; ++k) {
+        KioskPushKeyId(keys[k]);
+        ids[k] = ImGui::GetID("###mp_grp");
+        ImGui::PopID();
+    }
+    ImGui::PushID("A###B");
+    const ImGuiID parsed = ImGui::GetID("###mp_grp");
+    ImGui::PopID();
+    ImGui::PushID("B");
+    EXPECT_EQ(parsed, ImGui::GetID("###mp_grp")) << "what PushID(const char*) did";
+    ImGui::PopID();
+    ImGui::End();
+    ui.RenderFrame();
+    EXPECT_NE(ids[0], ids[1]);
+    EXPECT_NE(ids[0], ids[2]);
+    EXPECT_NE(ids[1], ids[2]);
     ui.SetActiveTab(KioskHubTab::GAMES);
     RenderShellFrames(ui, 1);
     mgr.Shutdown();
@@ -6830,6 +6852,14 @@ TEST(KioskUsbImportTest, ImportDialogListsEveryUsbArchive) {
     vc.OpenUsbArchiveImport(archives);
     vc.ResetTransientModals();
     EXPECT_EQ(0u, vc.GetImportUsbChoiceCount());
+    // A path the import box cannot hold is left out rather than cut short
+    std::vector<UsbArchiveCandidate> with_long = archives;
+    with_long.insert(with_long.begin(), UsbArchiveCandidate());
+    with_long[0].file_path = "/run/media/kiosk/STICK/" + std::string(1100, 'x') + ".zip";
+    vc.OpenUsbArchiveImport(with_long);
+    EXPECT_EQ(3u, vc.GetImportUsbChoiceCount());
+    EXPECT_EQ(archives[0].file_path, vc.GetImportPath());
+    vc.ResetTransientModals();
 
     // The dialog renders its chooser
     ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
@@ -6911,6 +6941,16 @@ TEST(KioskWizardTest, BackClearsTheErrorAndEachBootModeKeepsItsOwnPath) {
     const std::string existing = wiz.BuildConfigPreview();
     EXPECT_EQ(std::string::npos, existing.find("BOOT -l a")) << existing;
     EXPECT_NE(std::string::npos, existing.find("BOOT -l c")) << existing;
+    wiz.SetCreateBlankHddOnDisk(true);
+    EXPECT_NE(std::string::npos, wiz.BuildConfigPreview().find("BOOT -l a")) << "blank again: the installer";
+    // Drawn every frame: the media reads behind it run only when the bindings change
+    const int builds = wiz.GetPreviewInputBuildCountForTest();
+    wiz.BuildConfigPreview();
+    wiz.BuildConfigPreview();
+    EXPECT_EQ(builds, wiz.GetPreviewInputBuildCountForTest());
+    wiz.SetInstallerFloppyMediaId("");
+    wiz.BuildConfigPreview();
+    EXPECT_EQ(builds + 1, wiz.GetPreviewInputBuildCountForTest());
 
     wiz.Reset();
     mgr.Shutdown();

@@ -17,4 +17,8 @@ std::string KioskDisplayText(const std::string& text);
 // KioskDisplayText(text) + "###" + id_scope + "_" + index.
 std::string KioskLabel(const std::string& text, const char* id_scope, size_t index);
 
+// ImGui::PushID for a stored key (a group name) hashed as plain bytes: PushID(const char*) would
+// read "###" in it as an ID marker, so "A###B" and "B" would share a scope. Pop with ImGui::PopID.
+void KioskPushKeyId(const std::string& key);
+
 #endif // DOSBOX_KIOSK_UI_LABEL_H
