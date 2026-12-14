@@ -475,6 +475,7 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
                 // Not every CD can be pre-copied: boot its installer as any other OS CD
                 LOG_MSG("KIOSK Wizard: Windows pre-copy install not possible (%s); booting the installer instead",
                         why_not.c_str());
+                m_create_warning = "Windows setup files cannot be pre-copied from this CD; it will boot the installer instead.";
             } else {
                 precopy_iso_path = cd_media.file_path;
             }
@@ -543,8 +544,8 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
                     // this strategy existed, a blank disk of the requested size and the installer boot
                     LOG_MSG("KIOSK Wizard: Windows pre-copy failed (%s); creating a blank disk for the installer boot",
                             prep.error.c_str());
-                    m_create_warning = "Windows setup files could not be copied to the disk (" + prep.error +
-                                       "); it will boot the installer media instead.";
+                    // Short: the toast is one line (the reason is in the log)
+                    m_create_warning = "Windows setup files did not fit the disk; it will boot the installer instead.";
                     KioskHost::RemoveFile(m_draft.primary_hdd_path);
                     std::FILE* leftover = KioskHost::OpenFile(m_draft.primary_hdd_path, "rb");
                     if (leftover) {
@@ -993,13 +994,15 @@ void ViewWizard::RenderStep4ReviewCreate() {
 
 bool ViewWizard::UsesWin9xPrecopyInstall() const {
     // The review step asks every frame: read the catalog only when the OS or the CD changes
-    const std::string key = m_draft.os_id + "|" + m_installer_cd_media_id + (m_create_blank_hdd_file ? "|b" : "|e");
+    const bool real_hdd = m_draft.boot_mode == BootMode::REAL_HDD_BOOT;
+    const std::string key = m_draft.os_id + "|" + m_installer_cd_media_id + (m_create_blank_hdd_file ? "|b" : "|e") +
+                            (real_hdd ? "|r" : "|d");
     if (key != m_precopy_key) {
         m_precopy_key = key;
         m_precopy_install = false;
         KioskDatabase& db = KioskUI::Core().db;
         OSDistributionRecord os;
-        if (m_create_blank_hdd_file && !m_draft.os_id.empty() && !m_installer_cd_media_id.empty() && db.IsOpen() &&
+        if (real_hdd && m_create_blank_hdd_file && !m_draft.os_id.empty() && !m_installer_cd_media_id.empty() && db.IsOpen() &&
             db.GetOSDistribution(m_draft.os_id, os)) {
             MediaPoolRecord cd;
             std::string why_not;
@@ -1105,7 +1108,8 @@ void ViewWizard::Render() {
             std::string new_id, err;
             if (CommitMachine(new_id, err)) {
                 KioskUI::GetInstance().ShowToast("Created machine '" + m_draft.display_name + "'" +
-                                                    (m_create_warning.empty() ? std::string() : ". " + m_create_warning));
+                                                    (m_create_warning.empty() ? std::string() : ". " + m_create_warning),
+                                                 m_create_warning.empty() ? 3.0f : 8.0f);
                 Reset();
                 KioskUI::GetInstance().SetActiveTab(KioskHubTab::MACHINES);
             }
@@ -1118,6 +1122,7 @@ void ViewWizard::Render() {
         if (ImGui::Button("Create & Boot Now", ImVec2(170.0f, 34.0f))) {
             std::string new_id, err;
             if (CommitMachine(new_id, err)) {
+                if (!m_create_warning.empty()) KioskUI::GetInstance().ShowToast(m_create_warning, 8.0f);
                 Reset();
                 KioskUI::Manager().RequestLaunchMachine(new_id);
             }
