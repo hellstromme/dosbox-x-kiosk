@@ -38,6 +38,10 @@ public:
     // Win32 GetLogicalDrives() on Windows).
     // Set enable_os_polling=false in headless unit tests to prevent host drive scans.
     bool Initialize(const std::string& watch_root = "", bool enable_os_polling = true);
+    // Where Linux mounts removable media for the kiosk: /run/media/kiosk, then /run/media/$USER
+    // and /media/$USER when USER is set. Initialize() watches these by default; the appliance's
+    // file picker is limited to them (and the data root).
+    static std::vector<std::string> DefaultLinuxWatchRoots();
     void Shutdown();
     bool IsInitialized() const { return m_initialized.load(); }
 

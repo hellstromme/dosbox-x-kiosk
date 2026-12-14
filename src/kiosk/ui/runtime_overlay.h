@@ -36,8 +36,12 @@ public:
     static RuntimeOverlay& GetInstance();
 
     // Called once when entering STATE_RUNTIME_OVERLAY to snapshot DB caddy,
-    // global media pool, and active drive states (Zero per-frame SQLite queries)
+    // global media pool, and active drive states (Zero per-frame SQLite queries). Pool rows are
+    // used as stored (they were inspected when added); only images with no pool row behind them
+    // (a binding to a file outside the pool, a disk DriveManager has mounted) are inspected.
     void OnEnterOverlay();
+    // Media inspector calls made by the overlay so far (tests)
+    static unsigned int GetInspectionCountForTest();
     void RefreshDriveStatuses();
 
     // Renders the dimmed background and full Runtime Media Caddy modal window

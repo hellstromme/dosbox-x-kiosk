@@ -2,12 +2,20 @@
 #define DOSBOX_KIOSK_VIEW_CAROUSEL_H
 
 #include "../kiosk_types.h"
+#include "../kiosk_host.h"
 #include "../ingest/archive_importer.h"
 #include "input_router.h"
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
+
+class KioskDatabase;
+class KioskUsbBridge;
 
 struct ImDrawList;
 
@@ -72,6 +80,40 @@ public:
     static bool MoveItemToArchetype(KioskDatabase& db, const std::string& item_id, const std::string& archetype_id);
     static MediaAddStatus AddMediaFileToPool(const std::string& file_path, std::string& out_label, const std::string& media_group = "");
     static int AddMultipleMediaFilesToPool(const std::vector<std::string>& paths, int& out_already_exists, int& out_failed, const std::string& media_group = "");
+    // The same against a given database and USB bridge (the job worker's batch add takes them at
+    // submit time instead of reaching KioskUI from its thread)
+    static MediaAddStatus AddMediaFileToPool(KioskDatabase& db, const KioskUsbBridge& usb, const std::string& file_path,
+                                             std::string& out_label, const std::string& media_group);
+    static int AddMultipleMediaFilesToPool(KioskDatabase& db, const KioskUsbBridge& usb, const std::vector<std::string>& paths,
+                                           int& out_already_exists, int& out_failed, const std::string& media_group);
+    // The picker's toast after a batch add
+    static std::string DescribeMediaBatchAdd(int added, int already_in_pool, int failed, size_t requested);
+
+    // Batch "Add Selected" / "Add All in Folder": one MUST_FINISH job on the job worker inspects
+    // and inserts the files, then posts DescribeMediaBatchAdd() as a notice. False (nothing
+    // queued) for an empty list, while another batch runs, or when the worker refuses the job.
+    bool StartMediaBatchAdd(const std::vector<std::string>& paths, const std::string& media_group);
+    bool IsMediaBatchAddInFlight() const { return m_media_batch_remaining->load() > 0; }
+
+    // The picker's listing. Directories, and files the target's filter passes (all files when
+    // filter_on is false), at most max_entries of them (truncated then says more were left out).
+    // On Linux readdir's d_type gives the entry type; only symlinks, unknown types and listed
+    // files (for their size) are stat()ed. Not sorted.
+    struct FilePickerEntry {
+        std::string name;
+        std::string full_path;
+        bool is_dir = false;
+        uint64_t size_bytes = 0;
+    };
+    static const size_t kMaxPickerEntries = 5000;
+    static void ListFilePickerDirectory(const std::string& dir, FilePickerTarget target, bool filter_on,
+                                        size_t max_entries, std::vector<FilePickerEntry>& out, bool& truncated);
+    // Where the picker may go. Empty: anywhere. On the appliance: the data root and the USB
+    // mount root, listed as "Locations" in place of / and Home (F20).
+    static std::vector<std::string> FilePickerRootsFor(KioskHostProfile profile, const std::string& data_root);
+    // path is a root or inside one (after resolving symlinks and "..", where the path exists).
+    // Always true for no roots.
+    static bool FilePickerPathWithinRoots(const std::string& path, const std::vector<std::string>& roots);
 
     void SetLastMediaPickerDir(const std::string& dir) { m_last_media_picker_dir = dir; }
     std::string GetLastMediaPickerDir() const { return m_last_media_picker_dir; }
@@ -79,6 +121,18 @@ public:
     void OpenFilePickerForTest(const std::string& initial_dir, FilePickerTarget target) {
         OpenFilePicker(initial_dir, target);
     }
+    // Tests: the picker's roots instead of the host's (until cleared), and moving the picker
+    void SetFilePickerRootsForTest(const std::vector<std::string>& roots) {
+        m_picker_roots_override = roots;
+        m_picker_roots_overridden = true;
+    }
+    void ClearFilePickerRootsForTest() { m_picker_roots_overridden = false; m_picker_roots_override.clear(); }
+    void NavigateFilePickerForTest(const std::string& dir) {
+        m_picker_current_dir = dir;
+        RefreshFilePickerEntries();
+    }
+    const std::vector<FilePickerEntry>& GetFilePickerEntries() const { return m_picker_entries; }
+    bool IsFilePickerListingTruncated() const { return m_picker_truncated; }
     // The wizard's "Browse..." for an existing hard disk image: the picker lists .img / .vhd / .ima
     // files and on_pick gets the chosen file's path (it is not called on Cancel)
     void OpenHddImagePicker(const std::string& initial_path, std::function<void(const std::string&)> on_pick);
@@ -214,12 +268,6 @@ private:
     std::string m_import_status_msg;
 
     // In-Kiosk Dear ImGui file/folder picker state (no OS dialogs, stays fullscreen)
-    struct FilePickerEntry {
-        std::string name;
-        std::string full_path;
-        bool is_dir = false;
-        uint64_t size_bytes = 0;
-    };
     bool m_show_file_picker = false;
     bool m_picker_filter_ext = true;
     FilePickerTarget m_picker_target = FilePickerTarget::IMPORT_ARCHIVE;
@@ -233,6 +281,12 @@ private:
     std::string m_picker_status_msg;
     char m_picker_group_buf[128] = {0};
     std::vector<FilePickerEntry> m_picker_entries;
+    bool m_picker_truncated = false;              // The listing hit kMaxPickerEntries
+    std::vector<std::string> m_picker_roots;      // Where this picker may go (empty: anywhere)
+    std::vector<std::string> m_picker_roots_override;
+    bool m_picker_roots_overridden = false;
+    // Files of the batch add in flight (0: none). Shared with the job, which zeroes it when done.
+    std::shared_ptr<std::atomic<int>> m_media_batch_remaining = std::make_shared<std::atomic<int>>(0);
 };
 
 #endif // DOSBOX_KIOSK_VIEW_CAROUSEL_H

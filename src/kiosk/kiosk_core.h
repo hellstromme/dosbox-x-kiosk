@@ -15,7 +15,7 @@
 // construct a private core of their own (open its database on ":memory:"); its subsystem objects
 // are separate from Get()'s, with the shared dependencies listed below.
 //
-// Teardown: ~KioskCore() stops the USB scan thread and joins the job worker before any member is
+// Teardown: ~KioskCore() joins the job worker and then stops the USB scan thread before any member is
 // destroyed, so a running job never outlives this core's library service and database (import
 // and scan jobs read and write only this core's database).
 // The members are then destroyed in reverse declaration order. KioskManager::Shutdown() remains

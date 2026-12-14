@@ -50,6 +50,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <fstream>
 #include <iterator>
 #include <thread>
@@ -4254,6 +4255,7 @@ TEST_F(KioskDatabaseFixture, OverlayCachesSessionCaddyAndTogglesViewMode) {
     m1.file_path = disk1_path;
     m1.media_type = "FLOPPY_35_1440K";
     m1.label_title = "King's Quest VI - Disk 1";
+    m1.volume_label = "KQ6_DISK1"; // As adding it to the pool stores it (the overlay does not re-read it)
     ASSERT_TRUE(db.InsertMedia(m1));
 
     MediaPoolRecord m2;
@@ -4261,6 +4263,7 @@ TEST_F(KioskDatabaseFixture, OverlayCachesSessionCaddyAndTogglesViewMode) {
     m2.file_path = disk2_path;
     m2.media_type = "FLOPPY_35_1440K";
     m2.label_title = "King's Quest VI - Disk 2";
+    m2.volume_label = "KQ6_DISK2";
     m2.is_write_protected = true;
     ASSERT_TRUE(db.InsertMedia(m2));
 
@@ -6579,6 +6582,294 @@ TEST(KioskOnScreenKeyboardTest, HddImagePickerListsDiskImages) {
     carousel.ResetTransientModals();
     EXPECT_FALSE(carousel.HasPendingHddImagePick());
     EXPECT_EQ(0, picks);
+}
+
+namespace {
+void KioskTestWriteBytes(const std::string& path, size_t n) {
+    std::vector<char> bytes(n, 0);
+    KioskTestOfstream f(path.c_str(), std::ios::binary | std::ios::trunc);
+    if (n > 0) f.write(bytes.data(), static_cast<std::streamsize>(n));
+}
+
+#if defined(_WIN32)
+const char* const kKioskTestSep = "\\";
+#else
+const char* const kKioskTestSep = "/";
+#endif
+} // anonymous namespace
+
+// Kiosk UI remediation Part H (F13): the picker's listing takes entry types from the directory
+// read (d_type on Linux), lists what the filter passes with sizes, and stops at its cap
+TEST(KioskFilePickerTest, ListingUsesEntryTypesAndCapsItsLength) {
+    typedef ViewCarousel::FilePickerEntry Entry;
+    typedef ViewCarousel::FilePickerTarget Target;
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".picker_list";
+    struct Cleanup {
+        std::string dir;
+        ~Cleanup() { kiosk_import::RemoveTreeRecursive(dir); }
+    } cleanup{base};
+    kiosk_import::RemoveTreeRecursive(base);
+    ASSERT_TRUE(KioskHost::EnsureDirectoryRecursive(base + kKioskTestSep + "sub"));
+    KioskTestWriteBytes(base + kKioskTestSep + "a.img", 100);
+    KioskTestWriteBytes(base + kKioskTestSep + "b.IMA", 10);
+    KioskTestWriteBytes(base + kKioskTestSep + "notes.txt", 5);
+#if !defined(_WIN32)
+    // Symlinks have no d_type to go by: they are stat()ed, a broken one is left out
+    ASSERT_EQ(0, symlink((base + "/sub").c_str(), (base + "/link_dir").c_str()));
+    ASSERT_EQ(0, symlink((base + "/a.img").c_str(), (base + "/link_img.img").c_str()));
+    ASSERT_EQ(0, symlink((base + "/missing.img").c_str(), (base + "/broken.img").c_str()));
+#endif
+
+    std::vector<Entry> out;
+    bool truncated = true;
+    ViewCarousel::ListFilePickerDirectory(base, Target::MEDIA_POOL, true, 5000, out, truncated);
+    EXPECT_FALSE(truncated);
+    std::map<std::string, Entry> by_name;
+    for (size_t i = 0; i < out.size(); ++i) by_name[out[i].name] = out[i];
+    ASSERT_EQ(1u, by_name.count("sub"));
+    EXPECT_TRUE(by_name["sub"].is_dir);
+    ASSERT_EQ(1u, by_name.count("a.img"));
+    EXPECT_FALSE(by_name["a.img"].is_dir);
+    EXPECT_EQ(100u, by_name["a.img"].size_bytes);
+    EXPECT_EQ(base + kKioskTestSep + "a.img", by_name["a.img"].full_path);
+    ASSERT_EQ(1u, by_name.count("b.IMA"));
+    EXPECT_EQ(10u, by_name["b.IMA"].size_bytes);
+    EXPECT_EQ(0u, by_name.count("notes.txt")) << "the filter leaves it out";
+#if !defined(_WIN32)
+    ASSERT_EQ(1u, by_name.count("link_dir"));
+    EXPECT_TRUE(by_name["link_dir"].is_dir);
+    ASSERT_EQ(1u, by_name.count("link_img.img"));
+    EXPECT_EQ(100u, by_name["link_img.img"].size_bytes);
+    EXPECT_EQ(0u, by_name.count("broken.img"));
+    EXPECT_EQ(5u, out.size());
+#else
+    EXPECT_EQ(3u, out.size());
+#endif
+
+    // Filter off: every file, with its size
+    ViewCarousel::ListFilePickerDirectory(base, Target::MEDIA_POOL, false, 5000, out, truncated);
+    bool saw_notes = false;
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (out[i].name == "notes.txt") {
+            saw_notes = true;
+            EXPECT_EQ(5u, out[i].size_bytes);
+        }
+    }
+    EXPECT_TRUE(saw_notes);
+
+    // The cap: that many entries, folders first (the way on is never cut off), and the listing
+    // says more were left out
+    ViewCarousel::ListFilePickerDirectory(base, Target::MEDIA_POOL, false, 1, out, truncated);
+    ASSERT_EQ(1u, out.size());
+    EXPECT_TRUE(out[0].is_dir) << out[0].name;
+    EXPECT_TRUE(truncated);
+    ViewCarousel::ListFilePickerDirectory(base, Target::MEDIA_POOL, false, 2, out, truncated);
+    EXPECT_EQ(2u, out.size());
+    EXPECT_TRUE(truncated);
+    EXPECT_TRUE(out[0].is_dir);
+    // Only folders: the scan stops once they fill the cap, but still notices the one left out;
+    // an exact fit is not truncated
+    const std::string dirs_only = base + kKioskTestSep + "sub";
+    ASSERT_TRUE(KioskHost::EnsureDirectoryRecursive(dirs_only + kKioskTestSep + "d1"));
+    ASSERT_TRUE(KioskHost::EnsureDirectoryRecursive(dirs_only + kKioskTestSep + "d2"));
+    ViewCarousel::ListFilePickerDirectory(dirs_only, Target::MEDIA_POOL, false, 1, out, truncated);
+    EXPECT_EQ(1u, out.size());
+    EXPECT_TRUE(truncated) << "a second folder was left out";
+    ViewCarousel::ListFilePickerDirectory(dirs_only, Target::MEDIA_POOL, false, 2, out, truncated);
+    EXPECT_EQ(2u, out.size());
+    EXPECT_FALSE(truncated) << "both folders fit";
+    ViewCarousel::ListFilePickerDirectory(base + kKioskTestSep + "no_such_dir", Target::MEDIA_POOL, true, 5000, out,
+                                          truncated);
+    EXPECT_TRUE(out.empty());
+    EXPECT_FALSE(truncated);
+}
+
+// Kiosk UI remediation Part H (F20): the appliance's picker stays in the data root and the USB
+// mount root; anywhere else shows its Locations list
+TEST(KioskFilePickerTest, ApplianceRootsKeepThePickerInside) {
+    const std::vector<std::string> appliance =
+        ViewCarousel::FilePickerRootsFor(KioskHostProfile::APPLIANCE_KMSDRM, "/var/lib/kiosk/");
+    const std::vector<std::string> usb_roots = KioskUsbBridge::DefaultLinuxWatchRoots();
+    ASSERT_EQ(1u + usb_roots.size(), appliance.size()) << "the data root, then where the USB bridge looks";
+    EXPECT_EQ("/var/lib/kiosk", appliance[0]);
+    EXPECT_EQ("/run/media/kiosk", appliance[1]);
+    for (size_t i = 0; i < usb_roots.size(); ++i) EXPECT_EQ(usb_roots[i], appliance[1 + i]);
+    EXPECT_TRUE(ViewCarousel::FilePickerRootsFor(KioskHostProfile::DESKTOP_BIG_PICTURE, "/home/me/kiosk").empty());
+
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".picker_roots";
+    struct Cleanup {
+        std::string dir;
+        ~Cleanup() { kiosk_import::RemoveTreeRecursive(dir); }
+    } cleanup{base};
+    kiosk_import::RemoveTreeRecursive(base);
+    const std::string root = base + kKioskTestSep + "root";
+    const std::string inner = root + kKioskTestSep + "inner";
+    const std::string outside = base + kKioskTestSep + "outside";
+    const std::string sibling = base + kKioskTestSep + "rootx"; // Shares the root's name as a prefix
+    ASSERT_TRUE(KioskHost::EnsureDirectoryRecursive(inner));
+    ASSERT_TRUE(KioskHost::EnsureDirectoryRecursive(outside));
+    ASSERT_TRUE(KioskHost::EnsureDirectoryRecursive(sibling));
+    const std::vector<std::string> roots(1, root);
+
+    EXPECT_TRUE(ViewCarousel::FilePickerPathWithinRoots(root, roots));
+    EXPECT_TRUE(ViewCarousel::FilePickerPathWithinRoots(inner, roots));
+    EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots(outside, roots));
+    EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots(sibling, roots));
+    EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots(base, roots));
+    EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots(root + kKioskTestSep + ".." + kKioskTestSep + "outside", roots));
+    EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots("", roots));
+    EXPECT_TRUE(ViewCarousel::FilePickerPathWithinRoots(outside, std::vector<std::string>())) << "no roots: anywhere";
+#if !defined(_WIN32)
+    ASSERT_EQ(0, symlink(outside.c_str(), (root + "/escape").c_str()));
+    EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots(root + "/escape", roots)) << "a symlink out does not count";
+    // A backslash is part of a POSIX name: "esc\dir" is one symlink, not esc/dir
+    ASSERT_EQ(0, symlink(outside.c_str(), (root + "/esc\\dir").c_str()));
+    EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots(root + "/esc\\dir", roots));
+    EXPECT_FALSE(ViewCarousel::FilePickerPathWithinRoots(root + "/missing/../../outside", roots))
+        << "a path that does not resolve is not inside";
+#endif
+
+    ViewCarousel& carousel = ViewCarousel::GetInstance();
+    carousel.ResetTransientModals();
+    carousel.SetFilePickerRootsForTest(roots);
+    carousel.OpenFilePickerForTest(inner, ViewCarousel::FilePickerTarget::IMPORT_ARCHIVE);
+    EXPECT_EQ(inner, carousel.GetCurrentPickerDir());
+    const std::string escapes[4] = {base, outside, root + kKioskTestSep + "..",
+#if defined(_WIN32)
+                                    "C:\\"
+#else
+                                    "/"
+#endif
+    };
+    for (int i = 0; i < 4; ++i) {
+        carousel.NavigateFilePickerForTest(escapes[i]);
+        EXPECT_EQ("", carousel.GetCurrentPickerDir()) << escapes[i] << " shows Locations instead";
+        ASSERT_EQ(1u, carousel.GetFilePickerEntries().size());
+        EXPECT_EQ(root, carousel.GetFilePickerEntries()[0].full_path);
+        EXPECT_TRUE(carousel.GetFilePickerEntries()[0].is_dir);
+    }
+    carousel.NavigateFilePickerForTest(root);
+    EXPECT_EQ(root, carousel.GetCurrentPickerDir());
+    // A remembered folder outside the roots (from a desktop session) does not reopen there
+    carousel.OpenFilePickerForTest(outside, ViewCarousel::FilePickerTarget::IMPORT_ARCHIVE);
+    EXPECT_EQ("", carousel.GetCurrentPickerDir());
+
+    carousel.ClearFilePickerRootsForTest();
+    carousel.ResetTransientModals();
+}
+
+// Kiosk UI remediation Part H (F13): "Add Selected" / "Add All in Folder" inspect and insert on
+// the job worker, and report the counts as a notice
+TEST(KioskFilePickerTest, BatchAddRunsOnTheJobWorkerAndReportsCounts) {
+    EXPECT_EQ("Added 2 disk images to Media Pool.", ViewCarousel::DescribeMediaBatchAdd(2, 0, 0, 2));
+    EXPECT_EQ("Added 1 image (1 already in pool, 1 unsupported).", ViewCarousel::DescribeMediaBatchAdd(1, 1, 1, 3));
+    EXPECT_EQ("2 selected images already in Media Pool.", ViewCarousel::DescribeMediaBatchAdd(0, 2, 0, 2));
+    EXPECT_EQ("Could not add selected file (unsupported or unreadable).", ViewCarousel::DescribeMediaBatchAdd(0, 0, 1, 1));
+
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".batch_add";
+    struct Cleanup {
+        std::string dir;
+        ~Cleanup() { kiosk_import::RemoveTreeRecursive(dir); }
+    } cleanup{base};
+    kiosk_import::RemoveTreeRecursive(base);
+    ASSERT_TRUE(KioskHost::EnsureDirectoryRecursive(base));
+    std::vector<std::string> batch;
+    batch.push_back(base + kKioskTestSep + "disk1.img");
+    batch.push_back(base + kKioskTestSep + "disk2.img");
+    batch.push_back(base + kKioskTestSep + "missing.img");
+    KioskTestWriteBytes(batch[0], 1474560u);
+    KioskTestWriteBytes(batch[1], 1474560u);
+
+    std::vector<KioskNotice> notices;
+    KioskNotices::TakeAll(notices); // Start from an empty queue
+    KioskJobWorker& jobs = KioskUI::Core().jobs;
+    const uint64_t jobs_before = jobs.GetCompletedJobCount();
+    ViewCarousel& carousel = ViewCarousel::GetInstance();
+    EXPECT_FALSE(carousel.StartMediaBatchAdd(std::vector<std::string>(), "Set")) << "nothing to add";
+    ASSERT_TRUE(carousel.StartMediaBatchAdd(batch, "Set"));
+    ASSERT_TRUE(jobs.WaitForIdle(20000));
+    EXPECT_EQ(jobs_before + 1, jobs.GetCompletedJobCount()) << "one job did the batch";
+    EXPECT_FALSE(carousel.IsMediaBatchAddInFlight());
+
+    const std::vector<MediaPoolRecord> pool = KioskDatabase::GetInstance().GetAllMedia();
+    ASSERT_EQ(2u, pool.size());
+    EXPECT_EQ("Set", pool[0].media_group);
+    EXPECT_EQ("Set", pool[1].media_group);
+    ASSERT_TRUE(KioskNotices::TakeAll(notices));
+    ASSERT_EQ(1u, notices.size());
+    EXPECT_EQ("Added 2 images (0 already in pool, 1 unsupported).", notices[0].message);
+
+    KioskDatabase::GetInstance().Close();
+}
+
+// Kiosk UI remediation Part H (F13): opening the overlay uses the stored pool rows (inspected when
+// they were added) instead of opening every image again
+TEST(KioskRuntimeOverlayTest, OpeningUsesStoredPoolRowsWithoutInspecting) {
+    ASSERT_TRUE(KioskDatabase::GetInstance().Open(":memory:"));
+    KioskDatabase& db = KioskDatabase::GetInstance();
+    KioskManager& mgr = KioskManager::GetInstance();
+    mgr.Initialize("", "");
+    mgr.CancelWatchdog();
+
+    MachineRecord m;
+    m.id = "mach-overlay-pool";
+    m.display_name = "Overlay Pool PC";
+    m.archetype_id = KioskArchetypes::AT_286;
+    m.archetype_tier = 2;
+    ASSERT_TRUE(db.InsertMachine(m));
+    const char* const ids[3] = {"media-ov-1", "media-ov-2", "media-ov-3"};
+    for (int i = 0; i < 3; ++i) {
+        MediaPoolRecord disk;
+        disk.id = ids[i];
+        disk.file_path = std::string("/nowhere/overlay_disk") + static_cast<char>('1' + i) + ".img"; // Not on disk
+        disk.media_type = "FLOPPY_35_1440K";
+        disk.physical_style = "BEIGE_35";
+        disk.label_title = std::string("Overlay Disk ") + static_cast<char>('1' + i);
+        if (i == 1) {
+            // An older row: no title or subtitle stored, a CD with audio
+            disk.media_type = "CDROM_CUE";
+            disk.physical_style.clear();
+            disk.label_title.clear();
+            disk.has_redbook_audio = true;
+        }
+        ASSERT_TRUE(db.InsertMedia(disk));
+    }
+    for (int i = 0; i < 2; ++i) {
+        CaddyBindingRecord bind;
+        bind.machine_id = m.id;
+        bind.media_id = ids[i];
+        bind.target_drive = (i == 0) ? "A" : "D";
+        bind.slot_order = 1;
+        ASSERT_TRUE(db.AddCaddyBinding(bind));
+    }
+    LaunchContext ctx;
+    ctx.machine_id = m.id;
+    mgr.SetLaunchContext(ctx);
+
+    RuntimeOverlay& ov = RuntimeOverlay::GetInstance();
+    const unsigned int before = RuntimeOverlay::GetInspectionCountForTest();
+    ov.OnEnterOverlay();
+    EXPECT_EQ(before, RuntimeOverlay::GetInspectionCountForTest()) << "no pool image was opened";
+    ASSERT_EQ(2u, ov.GetSessionCaddy().size());
+    const MediaPoolRecord* floppy = nullptr;
+    const MediaPoolRecord* cd = nullptr;
+    for (size_t i = 0; i < ov.GetSessionCaddy().size(); ++i) {
+        const MediaPoolRecord& rec = ov.GetSessionCaddy()[i].media;
+        if (rec.id == ids[0]) floppy = &rec;
+        if (rec.id == ids[1]) cd = &rec;
+    }
+    ASSERT_TRUE(floppy != nullptr && cd != nullptr);
+    EXPECT_EQ("Overlay Disk 1", floppy->label_title);
+    EXPECT_EQ("FLOPPY_35_1440K", floppy->media_type);
+    EXPECT_FALSE(floppy->physical_style.empty());
+    EXPECT_EQ("overlay_disk2", cd->label_title) << "the file name without its extension, as the inspector names it";
+    EXPECT_EQ("CD-ROM + Redbook Audio", cd->label_subtitle);
+    EXPECT_FALSE(cd->physical_style.empty());
+
+    mgr.SetLaunchContext(LaunchContext());
+    mgr.Shutdown();
+    db.Close();
 }
 
 TEST(KioskCarouselTest, ValidatesDriveMediaCompatibilityAndComputesMaxSlotOrder) {

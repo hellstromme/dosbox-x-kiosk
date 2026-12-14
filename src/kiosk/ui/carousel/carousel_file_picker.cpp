@@ -9,6 +9,9 @@
 #include "../view_disk_caddy.h"
 #include "carousel_internal.h"
 #include "../onscreen_keyboard.h"
+#include "../../kiosk_frontend.h"
+#include "../../services/job_worker.h"
+#include "../../ingest/usb_bridge.h"
 #include "logging.h"
 #include "imgui.h"
 
@@ -28,6 +31,7 @@
 #include <windows.h>
 #include <direct.h>
 #else
+#include <climits>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -179,9 +183,67 @@ void ViewCarousel::RenderHddImagePickerIfOpen() {
     }
 }
 
+std::vector<std::string> ViewCarousel::FilePickerRootsFor(KioskHostProfile profile, const std::string& data_root) {
+    std::vector<std::string> roots;
+    if (profile == KioskHostProfile::APPLIANCE_KMSDRM) {
+        std::string data = data_root; // A Linux path: only its trailing separators go
+        while (data.size() > 1 && (data[data.size() - 1] == '/' || data[data.size() - 1] == '\\')) data.erase(data.size() - 1);
+        if (!data.empty()) roots.push_back(data);
+        // Where USB sticks are mounted: the same list the USB bridge watches
+        const std::vector<std::string> usb = KioskUsbBridge::DefaultLinuxWatchRoots();
+        roots.insert(roots.end(), usb.begin(), usb.end());
+    }
+    return roots;
+}
+
+namespace {
+// The path the picker would open, with symlinks and ".." resolved; "" when it cannot be
+// resolved (it does not exist), which no root contains
+std::string PickerCanonicalPath(const std::string& path) {
+#if defined(_WIN32)
+    std::string norm = PickerNormalizeDir(path);
+    wchar_t full[1024];
+    const DWORD n = GetFullPathNameW(PickerUtf8ToWide(norm).c_str(), 1024, full, nullptr);
+    if (n > 0 && n < 1024) norm = PickerNormalizeDir(PickerWideToUtf8(std::wstring(full, n)));
+    return ToLowerCopy(norm);
+#else
+    // The exact name the listing opens: a backslash is an ordinary character in a POSIX name
+    // (rewriting it could resolve a different, nonexistent path and fall back to plain text)
+    char resolved[PATH_MAX];
+    if (path.empty() || realpath(path.c_str(), resolved) == nullptr) return std::string();
+    std::string out(resolved);
+    while (out.size() > 1 && out[out.size() - 1] == '/') out.erase(out.size() - 1);
+    return out;
+#endif
+}
+} // anonymous namespace
+
+bool ViewCarousel::FilePickerPathWithinRoots(const std::string& path, const std::vector<std::string>& roots) {
+    if (roots.empty()) return true;
+    if (path.empty()) return false;
+    const std::string p = PickerCanonicalPath(path);
+    if (p.empty()) return false;
+#if defined(_WIN32)
+    const char sep = '\\';
+#else
+    const char sep = '/';
+#endif
+    for (size_t i = 0; i < roots.size(); ++i) {
+        const std::string r = PickerCanonicalPath(roots[i]);
+        if (r.empty()) continue;
+        if (p == r) return true;
+        const std::string prefix = (r[r.size() - 1] == sep) ? r : r + sep;
+        if (p.compare(0, prefix.size(), prefix) == 0) return true;
+    }
+    return false;
+}
+
 void ViewCarousel::OpenFilePicker(const std::string& initial_dir, FilePickerTarget target) {
     m_picker_target = target;
     m_picker_on_pick = nullptr; // OpenHddImagePicker sets its own after this
+    m_picker_roots = m_picker_roots_overridden
+                         ? m_picker_roots_override
+                         : FilePickerRootsFor(KioskHost::DetectHostProfile(), KioskHost::GetDataRootDir());
     m_picker_filter_ext = true;
     m_picker_multi_selected.clear();
     m_picker_status_msg.clear();
@@ -219,6 +281,25 @@ void ViewCarousel::RefreshFilePickerEntries() {
     m_picker_entries.clear();
     m_picker_selected_idx = -1;
     m_picker_multi_selected.clear();
+    m_picker_truncated = false;
+
+    // A limited picker never leaves its roots: anywhere else (Up from a root, a remembered or
+    // typed folder, App Dir) shows the Locations list
+    if (!m_picker_roots.empty() && !FilePickerPathWithinRoots(m_picker_current_dir, m_picker_roots)) {
+        m_picker_current_dir.clear();
+    }
+    if (!m_picker_roots.empty() && m_picker_current_dir.empty()) {
+        if (m_picker_target == FilePickerTarget::MEDIA_POOL) m_picker_group_buf[0] = '\0';
+        for (size_t i = 0; i < m_picker_roots.size(); ++i) {
+            if (!PickerIsDirectory(m_picker_roots[i])) continue; // No USB stick mounted yet
+            FilePickerEntry e;
+            e.name = m_picker_roots[i];
+            e.full_path = m_picker_roots[i];
+            e.is_dir = true;
+            m_picker_entries.push_back(e);
+        }
+        return;
+    }
 
     if (!m_picker_current_dir.empty()) {
         if (m_picker_target == FilePickerTarget::MEDIA_POOL) {
@@ -253,68 +334,161 @@ void ViewCarousel::RefreshFilePickerEntries() {
         return;
     }
 
-    std::wstring pattern = PickerUtf8ToWide(PickerJoin(m_picker_current_dir, "*"));
-    WIN32_FIND_DATAW ffd;
-    HANDLE h = FindFirstFileW(pattern.c_str(), &ffd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            std::string name = PickerWideToUtf8(ffd.cFileName);
-            if (name == "." || name == "..") continue;
-            bool is_dir = ((ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
-            if (!is_dir && (m_picker_filter_ext || m_picker_target == FilePickerTarget::HDD_IMAGE) &&
-                !MatchesFilePickerFilter(name, m_picker_target)) {
-                continue;
-            }
-            FilePickerEntry e;
-            e.name = name;
-            e.full_path = PickerJoin(m_picker_current_dir, name);
-            e.is_dir = is_dir;
-            ULARGE_INTEGER sz;
-            sz.LowPart = ffd.nFileSizeLow;
-            sz.HighPart = ffd.nFileSizeHigh;
-            e.size_bytes = is_dir ? 0ULL : sz.QuadPart;
-            m_picker_entries.push_back(e);
-        } while (FindNextFileW(h, &ffd));
-        FindClose(h);
-    }
 #else
     if (m_picker_current_dir.empty()) {
         m_picker_current_dir = "/";
     }
-    DIR* d = opendir(m_picker_current_dir.c_str());
-    if (d) {
-        struct dirent* ent = nullptr;
-        while ((ent = readdir(d)) != nullptr) {
-            std::string name(ent->d_name);
-            if (name == "." || name == "..") continue;
-            std::string full = PickerJoin(m_picker_current_dir, name);
-            struct stat st;
-            bool is_dir = false;
-            uint64_t sz = 0;
-            if (stat(full.c_str(), &st) == 0) {
-                is_dir = S_ISDIR(st.st_mode);
-                sz = is_dir ? 0ULL : static_cast<uint64_t>(st.st_size);
-            }
-            if (!is_dir && (m_picker_filter_ext || m_picker_target == FilePickerTarget::HDD_IMAGE) &&
-                !MatchesFilePickerFilter(name, m_picker_target)) {
-                continue;
-            }
-            FilePickerEntry e;
-            e.name = name;
-            e.full_path = full;
-            e.is_dir = is_dir;
-            e.size_bytes = sz;
-            m_picker_entries.push_back(e);
-        }
-        closedir(d);
-    }
 #endif
+    ListFilePickerDirectory(m_picker_current_dir, m_picker_target,
+                            m_picker_filter_ext || m_picker_target == FilePickerTarget::HDD_IMAGE,
+                            kMaxPickerEntries, m_picker_entries, m_picker_truncated);
 
     std::sort(m_picker_entries.begin(), m_picker_entries.end(),
               [](const FilePickerEntry& a, const FilePickerEntry& b) {
                   if (a.is_dir != b.is_dir) return a.is_dir;
                   return ToLowerCopy(a.name) < ToLowerCopy(b.name);
               });
+}
+
+void ViewCarousel::ListFilePickerDirectory(const std::string& dir, FilePickerTarget target, bool filter_on,
+                                           size_t max_entries, std::vector<FilePickerEntry>& out, bool& truncated) {
+    out.clear();
+    truncated = false;
+    if (dir.empty()) return;
+    // Folders come first under the cap, so a crowded folder never hides the way into a subfolder
+    std::vector<FilePickerEntry> dirs;
+    std::vector<FilePickerEntry> files;
+    auto keep = [&](const FilePickerEntry& e) {
+        std::vector<FilePickerEntry>& bucket = e.is_dir ? dirs : files;
+        if (bucket.size() < max_entries) {
+            bucket.push_back(e);
+        } else {
+            truncated = true;
+        }
+    };
+    // Folders fill the listing first: once they reach the cap, nothing read later can show, so the
+    // scan stops at the next eligible entry, which is the one left out (an exact fit is not truncated)
+    auto full = [&]() { return dirs.size() >= max_entries; };
+    auto finish = [&]() {
+        out.swap(dirs);
+        for (size_t i = 0; i < files.size(); ++i) {
+            if (out.size() >= max_entries) {
+                truncated = true;
+                break;
+            }
+            out.push_back(files[i]);
+        }
+    };
+#if defined(_WIN32)
+    std::wstring pattern = PickerUtf8ToWide(PickerJoin(dir, "*"));
+    WIN32_FIND_DATAW ffd;
+    HANDLE h = FindFirstFileW(pattern.c_str(), &ffd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        std::string name = PickerWideToUtf8(ffd.cFileName);
+        if (name == "." || name == "..") continue;
+        const bool is_dir = ((ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
+        if (!is_dir && filter_on && !MatchesFilePickerFilter(name, target)) continue;
+        if (full()) {
+            truncated = true;
+            break;
+        }
+        FilePickerEntry e;
+        e.name = name;
+        e.full_path = PickerJoin(dir, name);
+        e.is_dir = is_dir;
+        ULARGE_INTEGER sz;
+        sz.LowPart = ffd.nFileSizeLow;
+        sz.HighPart = ffd.nFileSizeHigh;
+        e.size_bytes = is_dir ? 0ULL : sz.QuadPart; // The find data has it: no extra call
+        keep(e);
+    } while (FindNextFileW(h, &ffd));
+    FindClose(h);
+    finish();
+#else
+    DIR* d = opendir(dir.c_str());
+    if (!d) return;
+    struct dirent* ent = nullptr;
+    while ((ent = readdir(d)) != nullptr) {
+        const std::string name(ent->d_name);
+        if (name == "." || name == "..") continue;
+        const std::string full_path = PickerJoin(dir, name);
+        bool is_dir = false;
+        bool type_known = false;
+#if defined(_DIRENT_HAVE_D_TYPE) || defined(DT_DIR)
+        if (ent->d_type == DT_DIR) {
+            is_dir = true;
+            type_known = true;
+        } else if (ent->d_type == DT_REG) {
+            type_known = true;
+        } else if (ent->d_type != DT_LNK && ent->d_type != DT_UNKNOWN) {
+            continue; // Sockets, devices, FIFOs: nothing to pick
+        }
+#endif
+        struct stat st;
+        bool have_stat = false;
+        if (!type_known) {
+            // A symlink (to a folder or a file) or a file system without d_type
+            if (stat(full_path.c_str(), &st) != 0) continue;
+            have_stat = true;
+            is_dir = S_ISDIR(st.st_mode);
+            if (!is_dir && !S_ISREG(st.st_mode)) continue;
+        }
+        if (!is_dir && filter_on && !MatchesFilePickerFilter(name, target)) continue;
+        if ((is_dir ? dirs : files).size() >= max_entries || full()) {
+            truncated = true; // That bucket is full: no stat for an entry that is not listed
+            if (full()) break;
+            continue;
+        }
+        FilePickerEntry e;
+        e.name = name;
+        e.full_path = full_path;
+        e.is_dir = is_dir;
+        if (!is_dir) {
+            // Only listed files are stat()ed, for the size column
+            if (have_stat || stat(full_path.c_str(), &st) == 0) e.size_bytes = static_cast<uint64_t>(st.st_size);
+        }
+        keep(e);
+    }
+    closedir(d);
+    finish();
+#endif
+}
+
+bool ViewCarousel::StartMediaBatchAdd(const std::vector<std::string>& paths, const std::string& media_group) {
+    if (paths.empty() || IsMediaBatchAddInFlight()) return false;
+    const KioskContext& core = KioskUI::Core();
+    KioskDatabase& db = core.db;
+    const KioskUsbBridge& usb = core.usb;
+    std::shared_ptr<std::atomic<int>> remaining = m_media_batch_remaining;
+    remaining->store(static_cast<int>(paths.size()));
+    // The core owns the worker and joins it before the database and USB bridge go, so the
+    // references outlive the job (ADR 0002)
+    KioskJobWorker& jobs = core.jobs;
+    const bool queued = jobs.Submit("media-pool-batch-add", [&db, &usb, &jobs, paths, media_group, remaining]() {
+        // Whatever happens (the worker swallows exceptions), the picker leaves "Adding..."
+        struct ClearOnExit {
+            std::shared_ptr<std::atomic<int>> r;
+            ~ClearOnExit() { r->store(0); }
+        } clear_on_exit{remaining};
+        try {
+            int added = 0, already = 0, failed = 0;
+            for (size_t i = 0; i < paths.size(); ++i) {
+                if (jobs.IsStopping()) return; // Shutting down: what is added stays, the rest waits
+                remaining->store(static_cast<int>(paths.size() - i));
+                std::string label;
+                const MediaAddStatus st = AddMediaFileToPool(db, usb, paths[i], label, media_group);
+                if (st == MediaAddStatus::ADDED) ++added;
+                else if (st == MediaAddStatus::ALREADY_EXISTS) ++already;
+                else ++failed;
+            }
+            KioskNotices::Post(DescribeMediaBatchAdd(added, already, failed, paths.size()));
+        } catch (...) {
+            KioskNotices::Post("Adding the disk images stopped with an error.");
+        }
+    }, KioskJobWorker::JobKind::MUST_FINISH);
+    if (!queued) remaining->store(0);
+    return queued;
 }
 
 void ViewCarousel::RenderFilePickerModal() {
@@ -357,30 +531,24 @@ void ViewCarousel::RenderFilePickerModal() {
         }
     };
 
+    // Inspecting and inserting runs on the job worker; its toast arrives as a notice
     auto add_media_batch = [&](const std::vector<std::string>& paths) {
-        if (paths.empty()) return;
-        int already = 0;
-        int failed = 0;
-        const std::string grp(m_picker_group_buf);
-        const int added = AddMultipleMediaFilesToPool(paths, already, failed, grp);
-        char msg[192];
-        if (added > 0 && already == 0 && failed == 0) {
-            std::snprintf(msg, sizeof(msg), "Added %d disk image%s to Media Pool.",
-                          added, added == 1 ? "" : "s");
-        } else if (added > 0) {
-            std::snprintf(msg, sizeof(msg), "Added %d image%s (%d already in pool, %d unsupported).",
-                          added, added == 1 ? "" : "s", already, failed);
-        } else if (already > 0 && failed == 0) {
-            std::snprintf(msg, sizeof(msg), "%d selected image%s already in Media Pool.",
-                          already, already == 1 ? "" : "s");
+        if (paths.empty() || IsMediaBatchAddInFlight()) return;
+        if (StartMediaBatchAdd(paths, std::string(m_picker_group_buf))) {
+            m_picker_status_msg.clear();
+            m_picker_multi_selected.clear();
         } else {
-            std::snprintf(msg, sizeof(msg), "Could not add selected file%s (unsupported or unreadable).",
-                          paths.size() == 1 ? "" : "s");
+            m_picker_status_msg = "Could not start adding the images.";
         }
-        m_picker_status_msg = msg;
-        KioskUI::GetInstance().ShowToast(msg);
-        m_picker_multi_selected.clear();
     };
+    const bool batch_running = IsMediaBatchAddInFlight();
+    std::string status_line = m_picker_status_msg;
+    if (batch_running) {
+        const int n = m_media_batch_remaining->load();
+        char adding[64];
+        std::snprintf(adding, sizeof(adding), "Adding %d image%s...", n, n == 1 ? "" : "s");
+        status_line = adding;
+    }
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::BeginPopupModal(popup_id, &m_show_file_picker, flags)) {
@@ -403,31 +571,40 @@ void ViewCarousel::RenderFilePickerModal() {
         }
 
         // Top navigation bar
+        const bool limited = !m_picker_roots.empty();
         if (ImGui::Button("Up (..)")) {
-            m_picker_current_dir = PickerParentDir(m_picker_current_dir);
+            m_picker_current_dir = PickerParentDir(m_picker_current_dir); // A limited picker stops at Locations
             RefreshFilePickerEntries();
         }
         ImGui::SameLine();
+        if (limited) {
+            // The appliance: its data folder and USB sticks only (F20)
+            if (ImGui::Button("Locations")) {
+                m_picker_current_dir.clear();
+                RefreshFilePickerEntries();
+            }
+        } else {
 #if defined(_WIN32)
-        if (ImGui::Button("Drives")) {
-            m_picker_current_dir.clear();
-            RefreshFilePickerEntries();
-        }
+            if (ImGui::Button("Drives")) {
+                m_picker_current_dir.clear();
+                RefreshFilePickerEntries();
+            }
 #else
-        if (ImGui::Button("/")) {
-            m_picker_current_dir = "/";
-            RefreshFilePickerEntries();
-        }
+            if (ImGui::Button("/")) {
+                m_picker_current_dir = "/";
+                RefreshFilePickerEntries();
+            }
 #endif
-        ImGui::SameLine();
-        if (ImGui::Button("Home")) {
-            m_picker_current_dir = PickerGetHomeDir();
-            RefreshFilePickerEntries();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("App Dir")) {
-            m_picker_current_dir = PickerGetCwd();
-            RefreshFilePickerEntries();
+            ImGui::SameLine();
+            if (ImGui::Button("Home")) {
+                m_picker_current_dir = PickerGetHomeDir();
+                RefreshFilePickerEntries();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("App Dir")) {
+                m_picker_current_dir = PickerGetCwd();
+                RefreshFilePickerEntries();
+            }
         }
         ImGui::SameLine();
         if (!is_hdd_mode) { // A hard disk image must be one: its filter cannot be turned off
@@ -438,7 +615,9 @@ void ViewCarousel::RenderFilePickerModal() {
         }
 
         ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
-        ImGui::TextWrapped("Location: %s", m_picker_current_dir.empty() ? "(Drives)" : m_picker_current_dir.c_str());
+        ImGui::TextWrapped("Location: %s", !m_picker_current_dir.empty() ? m_picker_current_dir.c_str()
+                                           : limited                     ? "(Locations)"
+                                                                         : "(Drives)");
         ImGui::PopStyleColor();
         if (is_media_mode) {
             const std::string cur_folder_hint =
@@ -467,7 +646,7 @@ void ViewCarousel::RenderFilePickerModal() {
         }
 
         // Scrollable directory / file listing
-        const float footer_reserve = m_picker_status_msg.empty() ? 48.0f : 72.0f;
+        const float footer_reserve = status_line.empty() ? 48.0f : 72.0f;
         const float list_h = (std::max)(120.0f, ImGui::GetContentRegionAvail().y - footer_reserve);
         const int col_count = is_media_mode ? 4 : 3;
         if (ImGui::BeginTable("##KioskFilePickerTable", col_count,
@@ -563,6 +742,11 @@ void ViewCarousel::RenderFilePickerModal() {
                     ImGui::TextUnformatted("--");
                 }
             }
+            if (m_picker_truncated) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(is_media_mode ? 2 : 1);
+                ImGui::TextDisabled("(more entries not shown)");
+            }
             ImGui::EndTable();
 
             if (navigate_idx >= 0) {
@@ -583,9 +767,9 @@ void ViewCarousel::RenderFilePickerModal() {
             }
         }
 
-        if (!m_picker_status_msg.empty()) {
+        if (!status_line.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, pal.accent);
-            ImGui::TextUnformatted(m_picker_status_msg.c_str());
+            ImGui::TextUnformatted(status_line.c_str());
             ImGui::PopStyleColor();
         }
 
@@ -610,12 +794,13 @@ void ViewCarousel::RenderFilePickerModal() {
                 } else {
                     std::snprintf(add_btn, sizeof(add_btn), "Add Selected");
                 }
-                if (sel_count == 0) ImGui::BeginDisabled();
+                const bool add_disabled = sel_count == 0 || batch_running; // One batch at a time
+                if (add_disabled) ImGui::BeginDisabled();
                 if (ImGui::Button(add_btn, ImVec2(145.0f, 30.0f))) {
                     std::vector<std::string> batch(m_picker_multi_selected.begin(), m_picker_multi_selected.end());
                     add_media_batch(batch);
                 }
-                if (sel_count == 0) ImGui::EndDisabled();
+                if (add_disabled) ImGui::EndDisabled();
             }
 
             ImGui::SameLine();
@@ -639,11 +824,12 @@ void ViewCarousel::RenderFilePickerModal() {
             char add_all_btn[64];
             std::snprintf(add_all_btn, sizeof(add_all_btn), "Add All in Folder (%u)",
                           static_cast<unsigned int>(addable_files_in_dir.size()));
-            if (addable_files_in_dir.empty()) ImGui::BeginDisabled();
+            const bool add_all_disabled = addable_files_in_dir.empty() || batch_running;
+            if (add_all_disabled) ImGui::BeginDisabled();
             if (ImGui::Button(add_all_btn, ImVec2(180.0f, 30.0f))) {
                 add_media_batch(addable_files_in_dir);
             }
-            if (addable_files_in_dir.empty()) ImGui::EndDisabled();
+            if (add_all_disabled) ImGui::EndDisabled();
 
             ImGui::SameLine();
             if (ImGui::Button("Done", ImVec2(85.0f, 30.0f))) {

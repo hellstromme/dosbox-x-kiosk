@@ -262,6 +262,17 @@ bool KioskUsbBridge::IsImportableArchiveFilename(const std::string& filename, bo
     return false;
 }
 
+std::vector<std::string> KioskUsbBridge::DefaultLinuxWatchRoots() {
+    std::vector<std::string> roots;
+    roots.push_back("/run/media/kiosk");
+    const char* user = std::getenv("USER");
+    if (user && user[0] != '\0') {
+        roots.push_back(std::string("/run/media/") + user);
+        roots.push_back(std::string("/media/") + user);
+    }
+    return roots;
+}
+
 bool KioskUsbBridge::Initialize(const std::string& watch_root, bool enable_os_polling) {
     Shutdown();
 
@@ -282,12 +293,7 @@ bool KioskUsbBridge::Initialize(const std::string& watch_root, bool enable_os_po
             m_watch_roots.push_back(NormalizeMountPath(watch_root));
         } else {
 #if !defined(_WIN32)
-            m_watch_roots.push_back("/run/media/kiosk");
-            const char* user = std::getenv("USER");
-            if (user && user[0] != '\0') {
-                m_watch_roots.push_back(std::string("/run/media/") + user);
-                m_watch_roots.push_back(std::string("/media/") + user);
-            }
+            m_watch_roots = DefaultLinuxWatchRoots();
 #endif
         }
     }

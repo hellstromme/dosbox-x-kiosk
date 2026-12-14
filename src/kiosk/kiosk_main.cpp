@@ -401,8 +401,10 @@ void KioskManager::Shutdown() {
     if (was_init) {
         LOG_MSG("KIOSK: Shutting down Kiosk Subsystems...");
         KioskHost::NotifySystemdStopping();
-        m_ctx.usb.Shutdown();
+        // The worker first: a running job (an import, a batch media add) may still inspect USB
+        // media, whose mount roots the bridge clears when it shuts down. The bridge submits no jobs.
         m_ctx.jobs.Shutdown(); // Finishes imports (drops queued scans) before the DB closes
+        m_ctx.usb.Shutdown();
         m_ctx.library.Reset();
         if (m_frontend != nullptr) {
             m_frontend->Shutdown();
