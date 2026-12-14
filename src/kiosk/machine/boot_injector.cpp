@@ -4,6 +4,7 @@
 
 #include "boot_injector.h"
 #include "kioskext_bin.h"
+#include "kioskwait_bin.h"
 #include "logging.h"
 #include "../fs/fat_volume.h"
 #include "config_synthesizer.h"
@@ -387,12 +388,6 @@ void AppendChangeDirectory(std::ostringstream& ss, const GuestLaunch& launch) {
     }
 }
 
-// Win9x titles on a returning launch go through B:\KIOSKWIN.BAT so Windows can be shut down
-// when the program exits (plain "WIN.COM <exe>" leaves Windows on its desktop).
-bool UsesWin9xExitWrapper(const CatalogItemRecord& item) {
-    return item.launch_mechanism == LaunchMechanism::WIN9X_RUNONCE_HOOK && item.return_on_exit;
-}
-
 } // namespace
 
 std::string BootInjector::SynthesizeKioskGoBat(
@@ -412,14 +407,21 @@ std::string BootInjector::SynthesizeKioskGoBat(
         return ss.str();
     }
 
-    if (UsesWin9xExitWrapper(item)) {
-        // Windows runs the wrapper, which starts the program, waits for it and powers the guest off.
-        ss << "C:\\WINDOWS\\WIN.COM B:\\KIOSKWIN.BAT\r\n"
-           << "B:\\KIOSKEXT.COM\r\n"; // Reached only if Windows exits to DOS without the APM trap
+    AppendChangeDirectory(ss, launch);
+
+    if (UsesWin9xWaiter(item)) {
+        // Windows cannot read the B: dispatch floppy, so DOS copies the waiter to C: first. The
+        // waiter starts the program, waits for it and shuts Windows down (APM power-off).
+        ss << "COPY B:\\KIOSKWAIT.EXE C:\\KIOSKWAIT.EXE >NUL\r\n"
+           << "C:\\WINDOWS\\WIN.COM C:\\KIOSKWAIT.EXE " << launch.exe;
+        if (!launch.arguments.empty()) {
+            ss << " " << launch.arguments;
+        }
+        ss << "\r\n"
+           << "DEL C:\\KIOSKWAIT.EXE\r\n"   // Reached only if Windows exits to DOS without the APM trap
+           << "B:\\KIOSKEXT.COM\r\n";
         return ss.str();
     }
-
-    AppendChangeDirectory(ss, launch);
 
     if (IsWindowsLaunchMechanism(item.launch_mechanism)) {
         ss << "C:\\WINDOWS\\WIN.COM " << launch.exe;
@@ -441,27 +443,8 @@ std::string BootInjector::SynthesizeKioskGoBat(
     return ss.str();
 }
 
-std::string BootInjector::SynthesizeKioskWinBat(const CatalogItemRecord& item) const {
-    GuestLaunch launch;
-    if (!UsesWin9xExitWrapper(item) || !ResolveGuestLaunch(item, launch)) {
-        return std::string();
-    }
-
-    // Runs inside a Windows 9x DOS box. START /W blocks until the process it starts exits; it
-    // does not wait for children that process starts, so a launcher stub that hands off to the
-    // real title and exits would shut Windows down early (known limitation, see the Phase 9
-    // plan). SHExitWindowsEx 1 then shuts Windows down, which on APM guests powers the machine
-    // off and so reaches the kiosk's shutdown trap.
-    std::ostringstream ss;
-    ss << "@ECHO OFF\r\n";
-    AppendChangeDirectory(ss, launch);
-    ss << "START /W " << launch.exe;
-    if (!launch.arguments.empty()) {
-        ss << " " << launch.arguments;
-    }
-    ss << "\r\n"
-       << "RUNDLL32.EXE SHELL32.DLL,SHExitWindowsEx 1\r\n";
-    return ss.str();
+bool BootInjector::UsesWin9xWaiter(const CatalogItemRecord& item) {
+    return item.launch_mechanism == LaunchMechanism::WIN9X_RUNONCE_HOOK && item.return_on_exit;
 }
 
 bool BootInjector::BuildFat12ImageInMemory(
@@ -610,12 +593,11 @@ bool BootInjector::BuildDispatchVolume(
     entries.push_back(bat_entry);
     entries.push_back(com_entry);
 
-    const std::string kioskwin_str = SynthesizeKioskWinBat(item);
-    if (!kioskwin_str.empty()) {
-        DispatchFileEntry win_entry;
-        win_entry.filename_8_3 = "KIOSKWIN.BAT";
-        win_entry.data.assign(kioskwin_str.begin(), kioskwin_str.end());
-        entries.push_back(win_entry);
+    if (UsesWin9xWaiter(item)) {
+        DispatchFileEntry wait_entry;
+        wait_entry.filename_8_3 = "KIOSKWAIT.EXE";
+        wait_entry.data.assign(KIOSKWAIT_EXE_BYTES, KIOSKWAIT_EXE_BYTES + KIOSKWAIT_EXE_SIZE);
+        entries.push_back(wait_entry);
     }
 
     std::vector<uint8_t> image_bytes;
