@@ -1956,6 +1956,7 @@
     <ClCompile Include="..\src\kiosk\ui\ui_label.cpp">
       <Filter>Sources\kiosk\ui</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\monitor\monitor.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\aviwriter\avi.h">
@@ -3109,6 +3110,10 @@
     </ClInclude>
     <ClInclude Include="..\src\kiosk\ui\ui_label.h">
       <Filter>Sources\kiosk\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\monitor\monitor.h" />
+    <ClInclude Include="..\src\libs\mt32\LA32FloatMath.h">
+      <Filter>Sources\libs\mt32</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
