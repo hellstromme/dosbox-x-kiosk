@@ -75,3 +75,26 @@ vs/config.h	+	#if !defined(C_KIOSK) && defined(C_SDL2)
 vs/config.h	+	#define C_KIOSK 1
 vs/config.h	+	#endif
 vs/config.h	+	
+
+# CI only, not compiled: the Intel macOS job runs on manual dispatch only (Homebrew builds everything from source there), and the Windows installers unit-test step runs every configuration and names the failing one.
+.github/workflows/macos.yml	-	    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+.github/workflows/macos.yml	+	    # [KIOSK] Manual runs only. Homebrew has no bottles for macOS Intel any more (Tier 3), so
+.github/workflows/macos.yml	+	    # "Install libraries" compiles python@3.15, cairo, icu4c, ... from source: it takes 1.5+ hours
+.github/workflows/macos.yml	+	    # and then fails ("brew link" conflicts with the runner's Python.framework, and a pip
+.github/workflows/macos.yml	+	    # bootstrap error building gobject-introspection). The Apple silicon job below covers macOS.
+.github/workflows/macos.yml	+	    if: github.event_name == 'workflow_dispatch'
+.github/workflows/windows-installers.yml	+	          # Run every configuration (not stopping at the first failure) and name the one that fails
+.github/workflows/windows-installers.yml	-	          $top/bin/x64/Release/dosbox-x.exe -tests -set waitonerror=false -set logfile=tests.log || (echo Unit test completed: failure && exit 1)
+.github/workflows/windows-installers.yml	-	          $top/bin/x64/"Release SDL2"/dosbox-x.exe -tests -set waitonerror=false -set logfile=tests.log || (echo Unit test completed: failure && exit 1)
+.github/workflows/windows-installers.yml	-	          $top/bin/Win32/Release/dosbox-x.exe -tests -set waitonerror=false -set logfile=tests.log || (echo Unit test completed: failure && exit 1)
+.github/workflows/windows-installers.yml	-	          $top/bin/Win32/"Release SDL2"/dosbox-x.exe -tests -set waitonerror=false -set logfile=tests.log || (echo Unit test completed: failure && exit 1)
+.github/workflows/windows-installers.yml	+	          failed=""
+.github/workflows/windows-installers.yml	+	          for exe in "$top/bin/x64/Release/dosbox-x.exe" "$top/bin/x64/Release SDL2/dosbox-x.exe" "$top/bin/Win32/Release/dosbox-x.exe" "$top/bin/Win32/Release SDL2/dosbox-x.exe"; do
+.github/workflows/windows-installers.yml	+	            echo "::group::Unit test: ${exe#$top/}"
+.github/workflows/windows-installers.yml	+	            "$exe" -tests -set waitonerror=false -set logfile=tests.log
+.github/workflows/windows-installers.yml	+	            rc=$?
+.github/workflows/windows-installers.yml	+	            echo "::endgroup::"
+.github/workflows/windows-installers.yml	+	            echo "Unit test ${exe#$top/} exit code: $rc"
+.github/workflows/windows-installers.yml	+	            if [ $rc -ne 0 ]; then failed="$failed ${exe#$top/}"; fi
+.github/workflows/windows-installers.yml	+	          done
+.github/workflows/windows-installers.yml	+	          if [ -n "$failed" ]; then echo "Unit test completed: failure:$failed"; exit 1; fi
