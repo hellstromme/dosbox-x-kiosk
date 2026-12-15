@@ -91,8 +91,10 @@ vs/config.h	+
 .github/workflows/windows-installers.yml	+	          failed=""
 .github/workflows/windows-installers.yml	+	          for exe in "$top/bin/x64/Release/dosbox-x.exe" "$top/bin/x64/Release SDL2/dosbox-x.exe" "$top/bin/Win32/Release/dosbox-x.exe" "$top/bin/Win32/Release SDL2/dosbox-x.exe"; do
 .github/workflows/windows-installers.yml	+	            echo "::group::Unit test: ${exe#$top/}"
-.github/workflows/windows-installers.yml	+	            "$exe" -tests -set waitonerror=false -set logfile=tests.log
-.github/workflows/windows-installers.yml	+	            rc=$?
+.github/workflows/windows-installers.yml	+	            rm -f tests.log
+.github/workflows/windows-installers.yml	+	            rc=0
+.github/workflows/windows-installers.yml	+	            "$exe" -tests -set waitonerror=false -set logfile=tests.log || rc=$?
+.github/workflows/windows-installers.yml	+	            [ -f tests.log ] && tail -n 60 tests.log
 .github/workflows/windows-installers.yml	+	            echo "::endgroup::"
 .github/workflows/windows-installers.yml	+	            echo "Unit test ${exe#$top/} exit code: $rc"
 .github/workflows/windows-installers.yml	+	            if [ $rc -ne 0 ]; then failed="$failed ${exe#$top/}"; fi

@@ -102,8 +102,10 @@ jobs:
           failed=""
           for exe in "$top/bin/x64/Release/dosbox-x.exe" "$top/bin/x64/Release SDL2/dosbox-x.exe" "$top/bin/Win32/Release/dosbox-x.exe" "$top/bin/Win32/Release SDL2/dosbox-x.exe"; do
             echo "::group::Unit test: ${exe#$top/}"
-            "$exe" -tests -set waitonerror=false -set logfile=tests.log
-            rc=$?
+            rm -f tests.log
+            rc=0
+            "$exe" -tests -set waitonerror=false -set logfile=tests.log || rc=$?
+            [ -f tests.log ] && tail -n 60 tests.log
             echo "::endgroup::"
             echo "Unit test ${exe#$top/} exit code: $rc"
             if [ $rc -ne 0 ]; then failed="$failed ${exe#$top/}"; fi
