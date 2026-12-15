@@ -75,7 +75,7 @@ Two dedicated subagents are configured to isolate heavy context operations:
 
 1. **Upstream & Non-SDL2 Backward Compatibility**:
    - Never break non-kiosk or non-SDL2 configurations (`Debug|Win32`, `Release|x64`).
-   - Guard all kiosk code with `#if defined(C_KIOSK)` (optionally `&& other terms`; no `!`, `||` or `\` continuation), and gate kiosk behaviour on `Kiosk_IsModeActive()`. Upstream files (those in `997f616e0`) may differ from upstream only inside those guards: pre-commit Rule 6 (`.githooks/upstream-footprint.ps1`) enforces it, and anything else must go in `.githooks/upstream-footprint-allow.txt` with its reason.
+   - Guard all kiosk code with `#if defined(C_KIOSK)` (optionally `&& other terms`; no `!`, `||` or `\` continuation), and gate kiosk behaviour on `Kiosk_IsModeActive()`. Upstream files (those in the upstream base `05b0cfa68`, the last upstream commit merged in; the fork point was `997f616e0`) may differ from upstream only inside those guards: pre-commit Rule 6 (`.githooks/upstream-footprint.ps1`) enforces it, and anything else must go in `.githooks/upstream-footprint-allow.txt` with its reason.
    - After changing an upstream file, run the baseline-vs-HEAD harness (`dosbox-config-tester` skill, "Upstream regression check").
    - In `vs/dosbox-x.vcxproj`, ensure any kiosk/imgui compilation units include:
      `<ExcludedFromBuild Condition="!$(Configuration.Contains('SDL2'))">true</ExcludedFromBuild>`.
@@ -94,6 +94,8 @@ Two dedicated subagents are configured to isolate heavy context operations:
 
 ## 4. Upstream Integration Landmarks
 Before editing an upstream file with kiosk hooks (`sdlmain.cpp`, `bios.cpp`, `dosbox.cpp`, `programs.cpp`, `output_opengl.cpp`, `ide.cpp`, `floppy.cpp`, ...), read [`docs/Kiosk/upstream-landmarks.md`](docs/Kiosk/upstream-landmarks.md): each hook by enclosing function and grep anchor. Every hook sits inside `#if defined(C_KIOSK)`.
+
+**Syncing from upstream** (this fork is never merged back into joncampbell123/dosbox-x): add `https://github.com/joncampbell123/dosbox-x.git` as remote `upstream`, merge `upstream/master` into a `chore/upstream-sync-*` branch, keep every `C_KIOSK` hook when resolving conflicts (take upstream's version of anything else), then set the upstream base (`$Base` in `.githooks/upstream-footprint.ps1` and the mentions of it in this file and the `dosbox-config-tester` skill) to the merged upstream commit and run `.githooks/upstream-footprint.ps1 -All`. Drop allowlist entries for fixes upstream has taken. Never push or open anything against upstream.
 
 ---
 

@@ -223,6 +223,9 @@ public:
 
 	bool		FindFirst			(char* path, uint16_t& id);
     bool        FindNext            (uint16_t id, char* &result, char* &lresult);
+    void        FindClose           (uint16_t handle);
+
+    void        FindCloseByPSP      (uint16_t psp);
 
 	void		CacheOut			(const char* path, bool ignoreLastDir = false);
 	void		AddEntry			(const char* path, bool checkExists = false);
@@ -295,6 +298,8 @@ private:
 
 	char		label				[CROSS_LEN] = {};
 	bool		updatelabel = false;
+
+    uint16_t    findOwner[MAX_OPENDIRS] = {}; /* PSP owning each active directory search slot */
 };
 
 class DOS_Drive {
@@ -309,6 +314,8 @@ public:
 	virtual bool TestDir(const char * _dir)=0;
 	virtual bool FindFirst(const char * _dir,DOS_DTA & dta,bool fcb_findfirst=false)=0;
 	virtual bool FindNext(DOS_DTA & dta)=0;
+	virtual void FindClose(uint16_t handle) { (void)handle; };
+	virtual void CloseSearches(uint16_t psp) { (void)psp; };
 	virtual bool SetFileAttr(const char * name,uint16_t attr)=0;
 	virtual bool GetFileAttr(const char * name,uint16_t * attr)=0;
 	virtual bool GetFileAttrEx(char* name, struct stat *status)=0;
@@ -377,6 +384,7 @@ void DOS_DelMultiplexHandler(MultiplexHandler * handler);
 void DOS_AddDevice(DOS_Device * adddev);
 /* DelDevice destroys the device that is pointed to. */
 void DOS_DelDevice(DOS_Device * dev);
+bool DOS_DeviceNameExists(const char* name);
 
 void VFILE_Register(const char * name,uint8_t * data,uint32_t size,const char *dir = "");
 void VFILE_RegisterBuiltinFileBlob(const struct BuiltinFileBlob &b,const char *dir = "");

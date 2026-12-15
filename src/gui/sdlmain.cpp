@@ -93,6 +93,11 @@ void DOSBox_SetSysMenu(void), GFX_OpenGLRedrawScreen(void), InitFontHandle(void)
 void MenuBrowseProgramFile(void), OutputSettingMenuUpdate(void), aspect_ratio_menu(void), update_pc98_clock_pit_menu(void), AllocCallback1(void), AllocCallback2(void), ToggleMenu(bool pressed);
 extern int tryconvertcp, Reflect_Menu(void);
 bool kana_input = false; // true if a half-width kana was typed
+bool displayMainMenubar = false;
+
+#if defined (LINUX)
+void voodoo_ogl_update_dimensions(void);
+#endif
 
 #if __APPLE__ && __MAC_OS_X_VERSION_MIN_REQUIRED < 101200
 #define IS_OLDMACOS 1 /* FIX_ME: Tested on El Capitan (10.11). If this macro is required for Sierra (10.12), change to 101300 */
@@ -401,6 +406,7 @@ void FormFeed(bool pressed), PrintText(bool pressed);
 void DOSBOX_UnlockSpeed2(bool pressed), DEBUG_Enable_Handler(bool pressed);
 int FileDirExistCP(const char *name), FileDirExistUTF8(std::string &localname, const char *name);
 bool CodePageHostToGuestUTF16(char *d/*CROSS_LEN*/,const uint16_t *s/*CROSS_LEN*/);
+bool RestrictDOSBoxXMenu=false;
 
 #if (defined(WIN32) && !defined(HX_DOS) || defined(LINUX) && C_X11 || defined(MACOSX)) && defined(C_SDL2)
 static std::string ime_text = "";
@@ -1248,11 +1254,9 @@ std::string replaceNewlineWithEscaped(const std::string& input) {
         }
         else if (input[i] == '\n'){
             output += "\\n";   // '\n' needs to be replaced to "\\n" 
-            i++;
         }
         //else if (input[i] == '\"'){
         //    output += "\\\"";   // '"' needs to be replaced to "\\\"" 
-        //    i++;
         //}
         else {
             output += input[i];
@@ -1584,7 +1588,7 @@ int menuwidth_atleast(int width) {
 #endif
 
 void HideMenu_mapper_shortcut(bool pressed) {
-    if (!pressed) return;
+    if (!pressed || !displayMainMenubar) return;
 
     ToggleMenu(true);
 
@@ -1883,8 +1887,6 @@ SDL_Window* GFX_SetSDLWindowMode(uint16_t width, uint16_t height, SCREEN_TYPES s
 
         lastType = screenType;
         if (sdl.window) {
-            const uint32_t fs_flags =
-                SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP;
             saved_flags = SDL_GetWindowFlags(sdl.window);
             if(!(saved_flags & SDL_WINDOW_FULLSCREEN)) {
                 SDL_GetWindowPosition(sdl.window, &saved_x, &saved_y);
@@ -1945,23 +1947,20 @@ SDL_Window* GFX_SetSDLWindowMode(uint16_t width, uint16_t height, SCREEN_TYPES s
     SDL_SetWindowResizable(sdl.window, SDL2_resize_enable ? SDL_TRUE : SDL_FALSE);
     SDL_WindowFlags flags = SDL_WINDOW_FULLSCREEN_DESKTOP;
 
-#if C_SDL2
-	/*
-	 * When modeswitching _is_ enabled let's go with sane values.
-	 */
-	bool isModeswicthSet = vga.draw.modeswitch_set;
-
-#endif
-
     if (GFX_IsFullscreen()) {
         SDL_DisplayMode displayMode;
         SDL_GetWindowDisplayMode(sdl.window, &displayMode);
 
-	if(isModeswicthSet) {
+#if C_SDL2
+	/*
+	 * When modeswitching _is_ enabled let's go with sane values.
+	 */
+	if(GFX_IsModeswitch()) {
 		flags = SDL_WINDOW_FULLSCREEN;
 		width = vga.draw.width;
 		height = vga.draw.height;
 	}
+#endif
 
         displayMode.w = width;
         displayMode.h = height;
@@ -3061,8 +3060,6 @@ void GFX_SwitchFullScreen(void)
     }
 #endif
 #if !defined(HX_DOS)
-    if (sdl.desktop.prevent_fullscreen)
-        return;
 
     if (!sdl.desktop.fullscreen) {/*is GOING fullscreen*/
         UpdateWindowDimensions();
@@ -3177,8 +3174,11 @@ void GFX_SwitchFullScreen(void)
 	if (glide.enabled)
 		GLIDE_ResetScreen();
 	else
-        GFX_ResetScreen();
+	    GFX_ResetScreen();
 
+#if C_OPENGL
+	if (Voodoo_OGL_Active()) voodoo_ogl_update_dimensions();
+#endif
     // set vsync to host
     // NOTE why forcing ???
 #ifdef WIN32
@@ -3242,6 +3242,29 @@ void GFX_PreventFullscreen(bool lockout) {
 #endif
 #endif
     }
+}
+
+bool GFX_GetDisplayMainMenubar(void) {
+    return displayMainMenubar;
+}
+
+void GFX_DisplayMainMenubar(bool lockout) {
+    if (displayMainMenubar != lockout) {
+        displayMainMenubar = lockout;
+#if defined(WIN32)
+        DOSBox_SetSysMenu();
+#if !defined(C_SDL2) && defined(SDL_DOSBOX_X_SPECIAL)
+        SDL1_hax_RemoveMinimize = lockout ? 1 : 0;
+#endif
+#if DOSBOXMENU_TYPE == DOSBOXMENU_HMENU
+        Reflect_Menu();
+#endif
+#endif
+    }
+}
+
+bool GFX_IsModeswitch(void) {
+	return vga.draw.modeswitch_set;
 }
 
 void GFX_RestoreMode(void) {
@@ -3363,7 +3386,7 @@ void GFX_EndUpdate(const uint16_t *changedLines) {
     bool actually_updating = false;
 #endif
     /* don't present our output if 3Dfx is in OpenGL mode */
-    if (sdl.desktop.prevent_fullscreen)
+    if (Voodoo_OGL_Active())
         return;
 
 #if defined(MACOSX) && defined(C_SDL2) && C_METAL
@@ -3397,7 +3420,9 @@ void GFX_EndUpdate(const uint16_t *changedLines) {
     }
 #endif
 
+#if (defined(MACOSX) && defined(C_SDL2) && C_METAL) || (C_DIRECT3D && defined(C_SDL2))
 switch_type:
+#endif
     switch (sdl.desktop.type)
     {
         case SCREEN_SURFACE:
@@ -4593,9 +4618,9 @@ bool GFX_MustActOnResize() {
 void GFX_HandleVideoResize(int width, int height) {
 
     /* don't act if 3Dfx OpenGL emulation is active */
-    if (GFX_GetPreventFullscreen()) {
+    if (Voodoo_OGL_Active()) {
 #if C_OPENGL
-        if (new_width == width && new_height == height) return;
+        if (new_width == static_cast<UINT32>(width) && new_height == static_cast<UINT32>(height)) return;
         new_width = width;
         new_height = height;
         voodoo_ogl_update_dimensions();
@@ -4631,8 +4656,8 @@ void GFX_HandleVideoResize(int width, int height) {
     else {
         UpdateWindowDimensions();
         if (window_was_maximized && !menu.maxwindow) {
-            userResizeWindowWidth = currentWindowWidth==sdl.surface->w?0:(unsigned int)currentWindowWidth;
-            userResizeWindowHeight = currentWindowHeight==sdl.surface->h?0:(unsigned int)currentWindowHeight;
+            userResizeWindowWidth = currentWindowWidth == static_cast<Bitu>(sdl.surface->w) ? 0 : static_cast<unsigned int>(currentWindowWidth);
+            userResizeWindowHeight = currentWindowHeight == static_cast<Bitu>(sdl.surface->h) ? 0 : static_cast<unsigned int>(currentWindowHeight);
         }
     }
 
@@ -4670,7 +4695,15 @@ void GFX_HandleVideoResize(int width, int height) {
      */
     sdl.update_window = false;
     GFX_ResetScreen();
+#if C_OPENGL
+	if( Voodoo_OGL_Active() )
+	    voodoo_ogl_update_dimensions();
+#endif
     sdl.update_window = true;
+
+#if C_OPENGL
+	if(Voodoo_OGL_Active()) voodoo_ogl_update_dimensions();
+#endif
 }
 #else
 static void HandleVideoResize(void * event) {
@@ -4683,7 +4716,7 @@ static void HandleVideoResize(void * event) {
     SDL_ResizeEvent* ResizeEvent = (SDL_ResizeEvent*)event;
 
     /* don't act if 3Dfx OpenGL emulation is active */
-    if (GFX_GetPreventFullscreen()) {
+    if (Voodoo_OGL_Active()) {
 #if C_OPENGL
         if (new_width == ResizeEvent->w && new_height == ResizeEvent->h) return;
         new_width = ResizeEvent->w;
@@ -4843,7 +4876,7 @@ static void HandleMouseMotion(SDL_MouseMotionEvent * motion) {
 	}
 
 #if DOSBOXMENU_TYPE == DOSBOXMENU_SDLDRAW /* SDL drawn menus */
-    if (GFX_GetPreventFullscreen()) {
+    if (Voodoo_OGL_Active()) {
         /* do NOT draw SDL menu in OpenGL mode when 3Dfx emulation is using OpenGL */
     }
     else if (!sdl.mouse.locked && !sdl.desktop.fullscreen && mainMenu.isVisible() && motion->y < mainMenu.menuBox.h && Mouse_GetButtonState() == 0) {
@@ -5025,7 +5058,7 @@ static void HandleMouseButton(SDL_MouseButtonEvent * button, SDL_MouseMotionEven
     std::string munlock;
 
 #if DOSBOXMENU_TYPE == DOSBOXMENU_SDLDRAW /* SDL drawn menus */
-    if (GFX_GetPreventFullscreen()) {
+    if (Voodoo_OGL_Active()) {
         /* do NOT draw SDL menu in OpenGL mode when 3Dfx emulation is using OpenGL */
         mainMenu.menuUserHoverAt = DOSBoxMenu::unassigned_item_handle;
     }
@@ -6053,6 +6086,7 @@ static void Kiosk_RunRuntimeOverlayLoop(void) {
 }
 
 #endif
+
 void GFX_Events() {
     CheckMapperKeyboardLayout();
 #if defined(C_KIOSK)
@@ -6085,6 +6119,11 @@ void GFX_Events() {
             MAPPER_UpdateJoysticks();
         }
     }
+#endif
+
+#if C_MONITOR
+	extern std::atomic< void(*)() > Monitor_RunProgram;
+	if( auto monitor_command= Monitor_RunProgram.load() ) monitor_command();
 #endif
 
 #if C_GAMELINK
@@ -6172,6 +6211,24 @@ void GFX_Events() {
 #if defined(WIN32) && !defined(HX_DOS)
         case SDL_SYSWMEVENT:
             switch( event.syswm.msg->msg.win.msg ) {
+                case WM_KEYDOWN:
+                    if(event.syswm.msg->msg.win.wParam == VK_CANCEL) { // Handle Ctrl+Break (VK_CANCEL) as Pause key
+                        SDL_Event key_event = {};
+                        key_event.type = SDL_KEYDOWN;
+                        key_event.key.keysym.scancode = SDL_SCANCODE_PAUSE;
+                        key_event.key.keysym.sym = SDLK_PAUSE;
+                        SDL_PushEvent(&key_event);
+                    }
+                    break;
+                case WM_KEYUP:
+                    if(event.syswm.msg->msg.win.wParam == VK_CANCEL) { // Handle Ctrl+Break (VK_CANCEL) as Pause key
+                        SDL_Event key_event = {};
+                        key_event.type = SDL_KEYUP;
+                        key_event.key.keysym.scancode = SDL_SCANCODE_PAUSE;
+                        key_event.key.keysym.sym = SDLK_PAUSE;
+                        SDL_PushEvent(&key_event);
+                    }
+                    break;
                 case WM_COMMAND:
                     MSG_WM_COMMAND_handle(/*&*/(*event.syswm.msg));
                     break;
@@ -6179,14 +6236,14 @@ void GFX_Events() {
                     switch (event.syswm.msg->msg.win.wParam) {
                         case ID_WIN_SYSMENU_RESTOREMENU:
                             /* prevent removing the menu in 3Dfx mode */
-                            if (!GFX_GetPreventFullscreen()) {
+                            if (!Voodoo_OGL_Active()) {
                                 DOSBox_SetMenu();
                                 mainMenu.get_item("mapper_togmenu").check(!menu.toggle).refresh_item(mainMenu);
                             }
                             break;
                         case ID_WIN_SYSMENU_TOGGLEMENU:
                             /* prevent removing the menu in 3Dfx mode */
-                            if (!GFX_GetPreventFullscreen())
+                            if (!Voodoo_OGL_Active())
                             {
                                 ToggleMenu(true);
                                 mainMenu.get_item("mapper_togmenu").check(!menu.toggle).refresh_item(mainMenu);
@@ -6290,7 +6347,8 @@ void GFX_Events() {
 #endif
                 SetPriority(sdl.priority.nofocus);
                 GFX_LosingFocus();
-                if( sdl.priority.nofocus != PRIORITY_LEVEL_PAUSE ) {
+                if (sdl.priority.nofocus != PRIORITY_LEVEL_PAUSE &&
+                    static_cast<Section_prop *>(control->GetSection("cpu"))->Get_bool("background throttle")) {
                     CPU_Enable_SkipAutoAdjust();
                 }
                 break;
@@ -6633,14 +6691,14 @@ void GFX_Events() {
                             break;
                         case ID_WIN_SYSMENU_RESTOREMENU:
                             /* prevent removing the menu in 3Dfx mode */
-                            if (!GFX_GetPreventFullscreen()) {
+                            if (!Voodoo_OGL_Active()) {
                                 DOSBox_SetMenu();
                                 mainMenu.get_item("mapper_togmenu").check(!menu.toggle).refresh_item(mainMenu);
                             }
                             break;
                         case ID_WIN_SYSMENU_TOGGLEMENU:
                             /* prevent removing the menu in 3Dfx mode */
-                            if (!GFX_GetPreventFullscreen())
+                            if (!Voodoo_OGL_Active())
                             {
                                 if (menu.toggle) DOSBox_NoMenu(); else DOSBox_SetMenu();
                                 mainMenu.get_item("mapper_togmenu").check(!menu.toggle).refresh_item(mainMenu);
@@ -6723,7 +6781,8 @@ void GFX_Events() {
                         SetPriority(sdl.priority.nofocus);
                         GFX_LosingFocus();
 
-                        if( sdl.priority.nofocus != PRIORITY_LEVEL_PAUSE ) {
+                        if (sdl.priority.nofocus != PRIORITY_LEVEL_PAUSE &&
+                            static_cast<Section_prop *>(control->GetSection("cpu"))->Get_bool("background throttle")) {
                             CPU_Enable_SkipAutoAdjust();
                         }
                     }
@@ -9783,7 +9842,8 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
             const char* env_driver = getenv("SDL_VIDEODRIVER");
             if(!env_driver || !*env_driver) {
 #if defined(LINUX)
-                putenv("SDL_VIDEODRIVER=x11"); // default to x11 (xwayland) on Linux
+                static char default_sdl_videodriver[] = "SDL_VIDEODRIVER=x11";
+                putenv(default_sdl_videodriver); // default to x11 (xwayland) on Linux
 #elif defined(WIN32)
                 /* hack: Encourage SDL to use windib if not otherwise specified */
 #if defined(C_SDL2)
@@ -10514,8 +10574,8 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
 
 #if C_MONITOR 
 				std::string mon_sock = section->Get_string("monitor socket");
-				if ( !mon_sock.empty() || mon_sock.compare( "off" ) ) {
-    				Monitor::OpenMonitor( mon_sock );
+				if ( Monitor::StartMonitor( mon_sock ) ) {
+    				LOG_MSG( "MONITOR: Unable to open Monitor Console on... %s\n", mon_sock.c_str() );
 				}
 #endif
 
@@ -11200,7 +11260,7 @@ void GUI_ResetResize(bool pressed) {
     userResizeWindowWidth = 0;
     userResizeWindowHeight = 0;
 
-    if (GFX_GetPreventFullscreen())
+    if (Voodoo_OGL_Active())
         return;
 
     if (sdl.updating && !GFX_MustActOnResize()) {

@@ -35,7 +35,7 @@
 #include "sdlmain.h"
 
 bool Voodoo_OGL_Active() {
-	return (v != NULL && v->clock_enabled && v->output_on);
+	return (v != NULL && v->clock_enabled && v->output_on && v->ogl);
 }
 
 #if C_OPENGL
@@ -73,6 +73,47 @@ UINT32 new_height = 0;
 
 static UINT32 ogl_texture_index = 1;
 extern int transparency;
+void GFX_DisplayMainMenubar(bool);
+
+ogl_box voodoo_ogl_clip_box(uint32_t left_right, uint32_t low_high, bool y_up, int width, int height,
+                            ogl_box view)
+{
+    const int sx = (int)((left_right >> 16) & 0x3ff);
+    const int ex = (int)(left_right & 0x3ff);
+    const int sy = (int)((low_high >> 16) & 0x3ff);
+    const int ey = (int)(low_high & 0x3ff);
+    const int low  = y_up ? sy : height - ey;
+    const int high = y_up ? ey : height - sy;
+
+    const int x0 = view.x + sx * view.w / width;
+    const int x1 = view.x + ex * view.w / width;
+    const int y0 = view.y + low * view.h / height;
+    const int y1 = view.y + high * view.h / height;
+
+    const ogl_box box = { x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0 };
+    return box;
+}
+
+/**
+ * @brief Turns the scissor test on with the clip rectangle's box, unless the box holds the whole view.
+ * @return Whether the scissor test was turned on.
+ */
+static bool ogl_scissored()
+{
+    const ogl_box view = { adjust_x, adjust_y, (int)new_width, (int)new_height };
+    const ogl_box box  = voodoo_ogl_clip_box(v->reg[clipLeftRight].u, v->reg[clipLowYHighY].u,
+                                             FBZMODE_Y_ORIGIN(v->reg[fbzMode].u) != 0,
+                                             (int)v->fbi.width, (int)v->fbi.height, view);
+
+    const bool whole = box.x <= view.x && box.y <= view.y &&
+                       box.x + box.w >= view.x + view.w && box.y + box.h >= view.y + view.h;
+    if (whole)
+        return false;
+
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(box.x, box.y, box.w, box.h);
+    return true;
+}
 
 /* texture cache buffer */
 UINT32 texrgb[256*256];
@@ -1193,6 +1234,7 @@ void voodoo_ogl_draw_triangle(poly_extra_data *extra) {
 
 	UINT32 ALPHAMODE = extra->r_alphaMode;
 	UINT32 FBZMODE   = extra->r_fbzMode;
+    const bool scissored = FBZMODE_ENABLE_CLIPPING(FBZMODE) && ogl_scissored();
 
 
 	ogl_get_vertex_data(v->fbi.ax, v->fbi.ay, (void*)extra, &vd[0]);
@@ -1348,6 +1390,8 @@ void voodoo_ogl_draw_triangle(poly_extra_data *extra) {
 	if (FBZMODE_DEPTH_SOURCE_COMPARE(FBZMODE) && VOGL_CheckFeature(VOGL_HAS_STENCIL_BUFFER)) {
 		glDisable(GL_STENCIL_TEST);
 	}
+
+	if (scissored) glDisable(GL_SCISSOR_TEST);
 
 	if (!extra->info->shader_ready) {
 		glDisable (GL_TEXTURE_2D);
@@ -1555,33 +1599,7 @@ void voodoo_ogl_fastfill(void) {
 
 	VOGL_SetDepthMaskMode(true);
 
-	int sx = (v->reg[clipLeftRight].u >> 16) & 0x3ff;
-	int ex = (v->reg[clipLeftRight].u >> 0) & 0x3ff;
-	int sy = (v->reg[clipLowYHighY].u >> 16) & 0x3ff;
-	int ey = (v->reg[clipLowYHighY].u >> 0) & 0x3ff;
-
-//	if (FBZMODE_Y_ORIGIN(v->reg[fbzMode].u))
-	{
-		int tmp = ((int)v->fbi.yorigin+1 - ey) & 0x3ff;
-		ey = ((int)v->fbi.yorigin+1 - sy) & 0x3ff;
-		sy = tmp;
-	}
-
-	bool scissors_needed = true;
-	if ((sx == 0) && (sy == 0)) {
-		if (((Bitu)ex == (Bitu)v->fbi.width) && ((Bitu)ey == (Bitu)v->fbi.height)) scissors_needed = false;
-	}
-
-	sx = (sx* new_width) / v->fbi.width;
-	ex = (ex* new_width) / v->fbi.width;
-	sy = (sy* new_height) / v->fbi.height;
-	ey = (ey* new_height) / v->fbi.height;
-
-	if (scissors_needed) {
-		glEnable(GL_SCISSOR_TEST);
-		glScissor(sx,sy,ex-sx,ey-sy);
-	}
-
+    const bool scissored = ogl_scissored();
 
 	uint32_t clear_mask=0;
 	if (FBZMODE_RGB_BUFFER_MASK(v->reg[fbzMode].u)) {
@@ -1614,10 +1632,8 @@ void voodoo_ogl_fastfill(void) {
 
 	if (clear_mask) glClear(clear_mask);
 
-	if (scissors_needed) {
-		glScissor(0,0,(int)new_width,(int)new_height);
-		glDisable(GL_SCISSOR_TEST);
-	}
+    if (scissored)
+        glDisable(GL_SCISSOR_TEST);
 }
 
 void voodoo_ogl_clear(void) {
@@ -1722,19 +1738,18 @@ void voodoo_ogl_set_window(voodoo_state *v) {
 	}
 }
 
+extern bool RestrictDOSBoxXMenu;
+
 void voodoo_ogl_reset_videomode(void) {
 #if defined(WIN32) && !defined(C_SDL2)
     /* always show the menu */
     void DOSBox_SetMenu(void);
     DOSBox_SetMenu();
+#else
+	DOSBox_NoMenu();
 #endif
 
-    bool isfs = false;
-    if (GFX_IsFullscreen()) {
-        isfs = true;
-        GFX_SwitchFullScreen();
-    }
-    GFX_PreventFullscreen(true);
+  GFX_DisplayMainMenubar(false);
 
 	last_clear_color=0;
 
@@ -1779,17 +1794,12 @@ void voodoo_ogl_reset_videomode(void) {
 	// broken on windows (longstanding SDL bug), may help other platforms to force hardware acceleration
 	SDL_GL_SetAttribute( SDL_GL_ACCELERATED_VISUAL, 1 );
 #endif
-
+/*
     if (ogl_surface != NULL) {
 		SDL_FreeSurface(ogl_surface);
 		ogl_surface = NULL;
 	}
-
-    void GFX_LosingFocus(void), GFX_ReleaseMouse(void), GFX_ForceFullscreenExit(void);
-
-    GFX_LosingFocus();
-    GFX_ReleaseMouse();
-    GFX_ForceFullscreenExit();
+*/
 
 #if DOSBOXMENU_TYPE != DOSBOXMENU_SDLDRAW
 	if (new_height<v->fbi.height)
@@ -1799,8 +1809,6 @@ void voodoo_ogl_reset_videomode(void) {
 	if (new_width < v->fbi.width)
 #endif
 		new_width = v->fbi.width;
-
-	if (GFX_LazyFullscreenRequested()) GFX_SwitchFullscreenNoReset();
 
 #if defined(C_SDL2)
     GFX_SetResizeable(true);
@@ -1843,17 +1851,9 @@ void voodoo_ogl_reset_videomode(void) {
 		}
 	}
 #endif
+  ApplyPreventCap();
 
-    if (isfs) {
-#if defined(C_SDL2)
-        SDL_MaximizeWindow(sdl.window);
-#elif defined(WIN32)
-        ShowWindow(GetHWND(), SW_MAXIMIZE);
-#endif
-    }
-    ApplyPreventCap();
-
-    v->ogl_dimchange = true;
+  v->ogl_dimchange = true;
 
 	glViewport( 0, 0, new_width, new_height );
 	last_width = new_width;
@@ -1863,9 +1863,9 @@ void voodoo_ogl_reset_videomode(void) {
      *      This is said to be the initial state of an OpenGL context.
      *      This is in direct contradiction to the OpenGL output setup
      *      in src/gui/sdlmain.cpp that sets up GL_FLAT shading */
-    glShadeModel (GL_SMOOTH);
+  glShadeModel (GL_SMOOTH);
 
-	GFX_PreventFullscreen(true);
+  GFX_DisplayMainMenubar(false);
 	GFX_UpdateSDLCaptureState();
 
 	int value;
@@ -2018,7 +2018,7 @@ void voodoo_ogl_leave(bool leavemode) {
 		LOG_MSG("VOODOO: OpenGL: quit");
 
         ogl_surface = NULL;
-        GFX_PreventFullscreen(false);
+        GFX_DisplayMainMenubar(true);
         GFX_RestoreMode();
 #if defined(C_SDL2)
         if (Direct3D_using()) {

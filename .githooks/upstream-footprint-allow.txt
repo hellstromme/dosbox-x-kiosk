@@ -1,5 +1,5 @@
 # Upstream footprint allowlist, checked by .githooks/upstream-footprint.ps1 (pre-commit Rule 6).
-# Upstream files (those in 997f616e0) may differ from upstream only inside #if defined(C_KIOSK)
+# Upstream files (those in the upstream base, the $Base default in upstream-footprint.ps1) may differ from upstream only inside #if defined(C_KIOSK)
 # (Makefile.am: if C_KIOSK). Everything else a non-kiosk build sees differently is listed here,
 # one line per added (+) or removed (-) line, each used once: path<TAB>+|-<TAB>exact text.
 # `nostrip<TAB>path` compares a file as text. Add an entry only with a comment saying why.
@@ -62,9 +62,6 @@ src/dos/drives.cpp	+			/* Upstream bug fix (offer upstream): the new disk's DPB 
 src/dos/drives.cpp	+			 * currentDrive. Unconditional by design: it is a fix, not a kiosk behaviour change. */
 src/dos/drives.cpp	+			if (!dos_kernel_disabled) newDisk->UpdateDPB(drive);
 src/dos/drives.cpp	-			if (!dos_kernel_disabled) newDisk->UpdateDPB(currentDrive);
-
-# Upstream bug fix (Phase 9 step 6b; offer upstream): with no soundfont configured, Find_SoundFont tried the empty name, whose path is the directory itself, which fopen() opens on POSIX.
-src/gui/midi_synth.h	+	            if(soundfonts[i][0] == '\0') continue; // No name: the path is the directory, which fopen() opens on POSIX
 
 # Upstream bug fix, unconditional by design (Phase 9 step 4; offer upstream): swapInPrevDisk scanned below diskSwap[0] when the swap list was empty.
 src/ints/bios_disk.cpp	+	        /* Upstream bug fix (offer upstream): an empty swap list read below diskSwap[0] */

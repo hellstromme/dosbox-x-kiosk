@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    Checks that upstream DOSBox-X files differ from the fork point only inside C_KIOSK guards.
+    Checks that upstream DOSBox-X files differ from the upstream base only inside C_KIOSK guards.
 .DESCRIPTION
-    An upstream file is any path that exists in the base commit (default 997f616e0, where this
-    fork left upstream). For each changed upstream file, the index version is stripped of its
+    An upstream file is any path that exists in the base commit (default 05b0cfa68, the upstream
+    DOSBox-X commit last merged in; the fork point was 997f616e0). For each changed upstream file, the index version is stripped of its
     C_KIOSK-only code and compared with the base version. Whatever still differs must be listed
     in the allowlist (.githooks/upstream-footprint-allow.txt), which is therefore the complete
     record of what non-kiosk builds compile differently from upstream.
@@ -36,7 +36,7 @@
 param(
     [switch]$Staged,
     [switch]$All,
-    [string]$Base = "997f616e0",
+    [string]$Base = "05b0cfa68",
     [string]$Allowlist = "",
     [switch]$Suggest
 )

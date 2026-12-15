@@ -2655,7 +2655,6 @@ void IDEATAPICDROMDevice::generate_identify_device() {
 void IDEATADevice::generate_identify_device() {
 //  imageDisk *disk = getBIOSdisk();
     unsigned char csum;
-    uint64_t ptotal;
     uint64_t total;
     Bitu i;
 
@@ -2665,7 +2664,6 @@ void IDEATADevice::generate_identify_device() {
 
     /* total disk capacity in sectors */
     total = sects * cyls * heads;
-    ptotal = phys_sects * phys_cyls * phys_heads;
     uint32_t lba28 = LBA > 0x0FFFFFFF ? 0x0FFFFFFF : (uint32_t)LBA;
     //uint32_t lba28 = (uint32_t)LBA;
 
@@ -5495,7 +5493,6 @@ void DOS_EnableDriveIDEMenu(unsigned int idx,unsigned char ms) {
         IDEATAPICDROMDevice* cdrom = nullptr;
 		bool cdromchange = false;
 		bool do_hide = true;
-		bool empty = true;
 		std::string name;
 		char bname[128];
 
@@ -5507,7 +5504,6 @@ void DOS_EnableDriveIDEMenu(unsigned int idx,unsigned char ms) {
 				if (cdrom) {
 					if (!cdrom->mscdex) {
 						do_hide = false;
-						empty = false;
 					}
 				}
 			}
@@ -5559,4 +5555,3 @@ void DOS_EnableDriveIDEMenu(unsigned int idx,unsigned char ms) {
 		mainMenu.get_item(name).enable(false).refresh_item(mainMenu);
 	}
 }
-
