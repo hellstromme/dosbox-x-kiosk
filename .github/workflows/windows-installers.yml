@@ -102,10 +102,12 @@ jobs:
           failed=""
           for exe in "$top/bin/x64/Release/dosbox-x.exe" "$top/bin/x64/Release SDL2/dosbox-x.exe" "$top/bin/Win32/Release/dosbox-x.exe" "$top/bin/Win32/Release SDL2/dosbox-x.exe"; do
             echo "::group::Unit test: ${exe#$top/}"
-            rm -f tests.log
+            rm -f tests.log gtest-result.xml
             rc=0
-            "$exe" -tests -set waitonerror=false -set logfile=tests.log || rc=$?
+            "$exe" -tests --gtest_output=xml:gtest-result.xml -set waitonerror=false -set logfile=tests.log || rc=$?
             [ -f tests.log ] && tail -n 60 tests.log
+            # The Windows GUI exe hides gtest's console output; the XML report names the failed tests
+            [ -f gtest-result.xml ] && grep -B3 -A8 "<failure" gtest-result.xml | head -n 150
             echo "::endgroup::"
             echo "Unit test ${exe#$top/} exit code: $rc"
             if [ $rc -ne 0 ]; then failed="$failed ${exe#$top/}"; fi
