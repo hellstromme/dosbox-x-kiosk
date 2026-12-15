@@ -14585,6 +14585,17 @@ TEST(KioskWin9xPrecopyTest, AutoexecFollowsTheSetupFolder) {
     const std::string other = KioskBuildWin9xSetupAutoexec("INSTALL");
     EXPECT_NE(std::string::npos, other.find("CD \\INSTALL\r\n"));
     EXPECT_EQ(std::string::npos, other.find("WIN9X"));
+    // The file Setup restores after the install must not start Setup again: it is marked before Setup runs
+    const std::string once = KioskBuildWin9xSetupAutoexec();
+    const size_t guard = once.find("IF EXIST C:\\SETUPRAN.TAG GOTO DONE");
+    const size_t mark = once.find("> C:\\SETUPRAN.TAG");
+    const size_t setup = once.find("SETUP.EXE");
+    ASSERT_NE(std::string::npos, guard);
+    ASSERT_NE(std::string::npos, mark);
+    ASSERT_NE(std::string::npos, setup);
+    EXPECT_LT(guard, mark);
+    EXPECT_LT(mark, setup);
+    EXPECT_NE(std::string::npos, once.find("\r\n:DONE\r\n"));
 }
 
 TEST(KioskWin9xPrecopyTest, IsoReaderRefusesNonIso) {

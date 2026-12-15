@@ -578,10 +578,15 @@ bool KioskExtractWin9xBootFiles(const KioskIso9660Reader& iso, KioskWin9xBootFil
 std::string KioskBuildWin9xSetupAutoexec(const std::string& folder) {
     // Setup records the folder it was started from as its source path (SourcePath), so the files
     // are found on C: and the CD is only a fallback. Lines use CR LF as DOS expects.
+    // Setup restores this file (as AUTOEXEC.DOS) once Windows is installed, so it must not start
+    // Setup again: the marker is written before Setup runs and every later boot skips it.
     return "@ECHO OFF\r\n"
+           "IF EXIST C:\\SETUPRAN.TAG GOTO DONE\r\n"
+           "ECHO Setup started > C:\\SETUPRAN.TAG\r\n"
            "PATH C:\\;C:\\" + folder + "\r\n"
            "CD \\" + folder + "\r\n"
-           "SETUP.EXE /is /nm\r\n";
+           "SETUP.EXE /is /nm\r\n"
+           ":DONE\r\n";
 }
 
 // ----------------------------------------------------------------------------
