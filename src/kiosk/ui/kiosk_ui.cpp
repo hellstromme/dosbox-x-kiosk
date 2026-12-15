@@ -1134,9 +1134,9 @@ void KioskUI::RenderInteractiveShell() {
         std::string overlay_key = KioskManager::NormalizeOverlayHotkey(m_cached_config.overlay_hotkey);
         if (overlay_key.empty()) overlay_key = KioskManager::kDefaultOverlayHotkey;
         const std::string hint_text = (vp_size.x >= 960.0f)
-            ? "Arrows/D-Pad: Browse  |  Q/E or LB/RB: Tabs  |  Enter/A: Launch  |  M/Start: Actions  |  C/X: Caddy  |  " +
-                  "In a game, " + overlay_key + ": Disks"
-            : "Arrows/D-Pad: Browse | Enter/A: Launch | M/Start: Actions | In a game, " + overlay_key + ": Disks";
+            ? "Arrows/D-Pad: Browse  |  Q/E or LB/RB: Tabs  |  Enter/A: Launch  |  M/Start: Actions  |  C/X: Caddy  |  In a game, " +
+                  overlay_key + ": Disks"
+            : std::string("Arrows/D-Pad: Browse | Enter/A: Launch | M/Start: Actions | In a game, ") + overlay_key + ": Disks";
         ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
         ImGui::TextUnformatted(hint_text.c_str());
         ImGui::PopStyleColor();
