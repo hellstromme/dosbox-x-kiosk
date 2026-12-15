@@ -9769,8 +9769,13 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
          * read when a game is launched, after the window exists: the hub itself would start in
          * whatever mode DOSBox-X defaults to (windowed, which under KMSDRM is a small video mode). */
         if (KioskManager::GetInstance().IsKioskModeActive()) {
-            if (!control->opt_kiosk_conf.empty()) {
-                control->ParseConfigFile(control->opt_kiosk_conf.c_str());
+            /* -kiosk-conf, else the data folder's base configuration when one exists */
+            std::string kiosk_base_conf = KioskManager::GetInstance().GetBaseConfPath();
+            if (kiosk_base_conf.empty() && KioskHost::FileExists(KioskHost::GetDefaultBaseConfPath())) {
+                kiosk_base_conf = KioskHost::GetDefaultBaseConfPath();
+            }
+            if (!kiosk_base_conf.empty()) {
+                control->ParseConfigFile(kiosk_base_conf.c_str());
             }
             if (KioskHost::IsFullscreenToggleDisabled()) {
                 /* The appliance always fills its panel at the panel's own mode */

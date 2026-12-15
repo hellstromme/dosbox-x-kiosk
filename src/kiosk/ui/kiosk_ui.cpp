@@ -1021,7 +1021,10 @@ void KioskUI::RenderDisplaySettings() {
     static const char* const kAspectLabels[2] = {"Correct to 4:3 (as on a CRT)", "Square pixels (wider picture)"};
     static const char* const kAspectValues[2] = {"true", "false"};
 
-    const std::string conf_path = GetManager().GetBaseConfPath();
+    // The file the kiosk reads: -kiosk-conf, else the data folder's own. Without either the
+    // section stays hidden (nowhere to save to).
+    std::string conf_path = GetManager().GetBaseConfPath();
+    if (conf_path.empty()) conf_path = KioskHost::GetDefaultBaseConfPath();
     if (conf_path.empty()) return;
 
     // Cached: loaded again only when the file's path changes or the user applies
@@ -1039,6 +1042,7 @@ void KioskUI::RenderDisplaySettings() {
             std::fclose(f);
             conf_readable = true;
         }
+        if (!conf_readable) text = ConfigSynthesizer::GetInstance().GetDefaultBaseConfig(); // Created on Apply
         const std::string out = ConfigSynthesizer::GetConfValue(text, "sdl", "output");
         const std::string shader = ConfigSynthesizer::GetConfValue(text, "render", "glshader");
         const std::string aspect = ConfigSynthesizer::GetConfValue(text, "render", "aspect");
@@ -1047,7 +1051,6 @@ void KioskUI::RenderDisplaySettings() {
         for (int i = 0; i < 3; ++i) if (shader == kShaderValues[i]) shader_idx = i;
         if (aspect == "false") aspect_idx = 1;
     }
-    if (!conf_readable) return;
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -1064,6 +1067,7 @@ void KioskUI::RenderDisplaySettings() {
             while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
             std::fclose(f);
         }
+        if (text.empty()) text = ConfigSynthesizer::GetInstance().GetDefaultBaseConfig(); // No file yet
         text = ConfigSynthesizer::SetConfValue(text, "sdl", "output", kScalingValues[scaling_idx]);
         text = ConfigSynthesizer::SetConfValue(text, "render", "glshader", kShaderValues[shader_idx]);
         text = ConfigSynthesizer::SetConfValue(text, "render", "aspect", kAspectValues[aspect_idx]);
@@ -1076,15 +1080,16 @@ void KioskUI::RenderDisplaySettings() {
             saved = wrote && closed && KioskHost::MoveFileReplacing(tmp_path, conf_path);
             if (!saved) KioskHost::RemoveFile(tmp_path);
         }
+        if (saved) conf_readable = true;
         ShowToast(saved ? "Display settings saved. Scaling applies after " + std::string(ExitWording().action) +
                               "; the rest from the next game."
                         : "Could not save the display settings (is the data partition read-only?).",
                   5.0f);
     }
     ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
-    ImGui::TextWrapped("Saved in %s. Whole-number scaling keeps every pixel square but leaves borders on "
+    ImGui::TextWrapped("%s %s. Whole-number scaling keeps every pixel square but leaves borders on "
                        "screens that are not a multiple of the game's size.",
-                       conf_path.c_str());
+                       conf_readable ? "Saved in" : "No file yet; Apply creates", conf_path.c_str());
     ImGui::PopStyleColor();
 }
 
