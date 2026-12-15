@@ -545,7 +545,7 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
                     LOG_MSG("KIOSK Wizard: Windows pre-copy failed (%s); creating a blank disk for the installer boot",
                             prep.error.c_str());
                     // Short: the toast is one line (the reason is in the log)
-                    m_create_warning = "Windows setup files did not fit the disk; it will boot the installer instead.";
+                    m_create_warning = "Windows pre-copy failed; it will boot the installer instead.";
                     KioskHost::RemoveFile(m_draft.primary_hdd_path);
                     std::FILE* leftover = KioskHost::OpenFile(m_draft.primary_hdd_path, "rb");
                     if (leftover) {
@@ -1123,9 +1123,16 @@ void ViewWizard::Render() {
         if (ImGui::Button("Create & Boot Now", ImVec2(170.0f, 34.0f))) {
             std::string new_id, err;
             if (CommitMachine(new_id, err)) {
-                if (!m_create_warning.empty()) KioskUI::GetInstance().ShowToast(m_create_warning, 8.0f);
-                Reset();
-                KioskUI::Manager().RequestLaunchMachine(new_id);
+                if (!m_create_warning.empty()) {
+                    // Launching now would leave the shell before the notice is drawn: keep the shell,
+                    // show the notice and let the operator boot the machine from the list
+                    KioskUI::GetInstance().ShowToast(m_create_warning + " Boot it from Machines.", 8.0f);
+                    Reset();
+                    KioskUI::GetInstance().SetActiveTab(KioskHubTab::MACHINES);
+                } else {
+                    Reset();
+                    KioskUI::Manager().RequestLaunchMachine(new_id);
+                }
             }
         }
         ImGui::EndDisabled();
