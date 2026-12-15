@@ -14755,4 +14755,39 @@ TEST(KioskWin9xPrecopyTest, OnlyThePrecopyStrategyWithACdChoosesThePrecopyPath) 
     EXPECT_EQ(KioskInstallPath::BOOT_INSTALLER_MEDIA, KioskChooseInstallPath("", true));
 }
 
+TEST(KioskWin9xPrecopyTest, BiosGeometryFollowsInt13TranslationAbove504Mb) {
+    uint32_t h = 0, s = 0;
+    KioskBiosGeometryForImage(1024ULL * 16 * 63, h, s);
+    EXPECT_EQ(16u, h);
+    EXPECT_EQ(63u, s);
+    KioskBiosGeometryForImage(64ULL * 2048, h, s);
+    EXPECT_EQ(16u, h);
+    KioskBiosGeometryForImage(2080ULL * 16 * 63, h, s);
+    EXPECT_EQ(64u, h);
+    KioskBiosGeometryForImage(1040ULL * 16 * 63, h, s);
+    EXPECT_EQ(32u, h);
+    KioskBiosGeometryForImage(2040ULL * 2048, h, s);
+    EXPECT_EQ(128u, h);
+    EXPECT_EQ(63u, s);
+}
+
+TEST(KioskWin9xPrecopyTest, PreparedLargeDiskCarriesTheBiosHeadsInItsBpb) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_geo";
+    const std::string iso_path = base + ".iso", hdd = base + ".img";
+    ASSERT_TRUE(WriteTestFile(iso_path, BuildWin98TestIso(true)));
+    ASSERT_TRUE(CreateZeroImage(hdd, 1024));
+    const KioskPrecopyResult r = KioskPrepareWin9xDisk(iso_path, hdd);
+    ASSERT_TRUE(r.ok) << r.error;
+    uint8_t vbr[512];
+    std::FILE* f = std::fopen(hdd.c_str(), "rb");
+    ASSERT_NE(nullptr, f);
+    ASSERT_EQ(0, std::fseek(f, 63L * 512L, SEEK_SET));
+    ASSERT_EQ(sizeof(vbr), std::fread(vbr, 1, sizeof(vbr), f));
+    std::fclose(f);
+    EXPECT_EQ(63u, static_cast<unsigned>(vbr[0x18] | (vbr[0x19] << 8)));
+    EXPECT_EQ(64u, static_cast<unsigned>(vbr[0x1A] | (vbr[0x1B] << 8)));
+    std::remove(iso_path.c_str());
+    std::remove(hdd.c_str());
+}
+
 #endif // defined(C_DEBUG) && defined(C_KIOSK)

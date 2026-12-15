@@ -330,6 +330,18 @@ bool KioskFindWin9xSetupFolder(const KioskIso9660Reader& iso, std::string& out_f
 // ----------------------------------------------------------------------------
 // Formatting
 // ----------------------------------------------------------------------------
+void KioskBiosGeometryForImage(uint64_t image_sectors, uint32_t& out_heads, uint32_t& out_sectors_per_track) {
+    const uint64_t track = 16ULL * 63ULL;
+    const uint64_t total = (image_sectors / track) * track; // The IDE geometry's whole cylinders
+    out_heads = 16;
+    out_sectors_per_track = 63;
+    if (total / track <= 1024ULL) return; // The geometry fits INT 13h as it is
+    while (total / (static_cast<uint64_t>(out_heads) * 63ULL) > 1024ULL) {
+        out_heads <<= 1;
+        if (out_heads > 255U) { out_heads = 255U; break; }
+    }
+}
+
 FilesystemType KioskChooseFatTypeForImage(uint64_t image_sectors, FilesystemType requested) {
     const uint64_t part = image_sectors > kPartitionStartLba ? image_sectors - kPartitionStartLba : 0;
     // FAT16 tops out at 65524 clusters of 32 KB
@@ -721,6 +733,12 @@ KioskPrecopyResult KioskPrepareWin9xDisk(const std::string& iso_path, const std:
     KioskFormatOptions options;
     options.fs_type = FilesystemType::FAT16; // DOS boot code: FAT16 only (Windows can convert later)
     options.boot_code = boot.boot_code;
+    {
+        // The loader reads IO.SYS by CHS through INT 13h: the BPB must carry the BIOS geometry
+        KioskFileSectorDevice dev;
+        if (!dev.Open(hdd_image_path, false, &result.error)) return result;
+        KioskBiosGeometryForImage(dev.GetSectorCount(), options.heads, options.sectors_per_track);
+    }
     if (!KioskFormatPartitionedFatImage(hdd_image_path, options, result.error)) return result;
     result = KioskWin9xPrecopy(iso_path, hdd_image_path, kWin9xSetupTargetFolder, progress, &boot);
     return result;

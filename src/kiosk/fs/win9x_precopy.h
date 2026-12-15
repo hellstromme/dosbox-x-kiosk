@@ -85,6 +85,13 @@ struct KioskFormatOptions {
     std::vector<uint8_t> boot_code;
 };
 
+// The geometry DOSBox-X's INT 13h reports for a blank disk of this many sectors, which is what a DOS
+// boot sector and Windows' real-mode loader convert a sector number with. The wizard's disks are
+// 16 heads x 63 sectors per track (the IDE geometry); above 1024 cylinders (504 MB) the BIOS view
+// halves the cylinders and doubles the heads until they fit (a 1 GB disk is 520/64/63 for the BIOS,
+// 2080/16/63 for IDE). A BPB with the IDE heads sends the loader to cylinders the BIOS does not have.
+void KioskBiosGeometryForImage(uint64_t image_sectors, uint32_t& out_heads, uint32_t& out_sectors_per_track);
+
 // What a FAT type is chosen from. FAT16 at 2 GB or more cannot be built (clusters would
 // exceed 32 KB), so FAT16 requests that do not fit are raised to FAT32 when allow_upgrade.
 FilesystemType KioskChooseFatTypeForImage(uint64_t image_sectors, FilesystemType requested);
