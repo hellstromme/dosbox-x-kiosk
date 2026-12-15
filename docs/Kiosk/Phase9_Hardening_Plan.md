@@ -892,6 +892,12 @@ Extended: `RealHddMachineOnlyBootMountsIdleDispatchVolumeWithoutKioskGoBat` (the
 
 **Not covered:** the MS-DOS and Windows 95 installs on the appliance (keyboard-only ImGui under TCG was not worth it), Windows 98, Windows 3.x, and the dynamic CPU core on hardware.
 
+### §9.5: first real-hardware boot findings (Lenovo U330)
+
+- **Fullscreen toggle (fixed).** The hub's Fullscreen/Windowed button, `F11` and `Alt+Enter` ended in `SDL_SetWindowFullscreen(window, 0)`. Under SDL's KMSDRM driver "windowed" means a mode set to the window's size, which left the panel on an unusable mode. `KioskHost::IsFullscreenToggleDisabled()` (true on the appliance profile) now hides the button, makes the toggle a no-op and makes `GFX_SwitchFullScreen` return early, so the mapper binding is covered too.
+- **Hub hotkeys (partly explained).** The footer advertised `F12+D: Disks`, which only acts in a running game, and `F11`/`F12` often need `Fn` on a laptop. The footer now says "In a game". Other hub keys were not shown failing in code review; they await the log from the device.
+- **USB stick location (discoverability).** Sticks mount at `/run/media/kiosk/<label>` and the picker's Locations list already showed them, but the only prompts were a toast saying "open Media Pool" and a button on the Media Pool tab. Added **Import from USB (N)** on Games, a mount-path hint in the import dialog, and a corrected toast.
+
 ### §9.5: innoextract in the appliance image (part 25)
 
 **Cause.** Part 24 found that a GOG `setup_*.exe` cannot be imported on the appliance: `innoextract` was not in the image.

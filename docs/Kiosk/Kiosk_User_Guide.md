@@ -84,7 +84,9 @@ The countdown screen shows these as a legend; it has no buttons.
 | `V` / `F2` | `Y` | Toggle view (Media Pool) |
 | `F` | `Back` | Toggle favorite (Games, Applications) |
 | `M` | `Start` | Context actions (favorite, caddy, set as default boot, remove or delete) |
-| `Alt+Enter` or `F11` on its own | | Fullscreen / windowed (also the button in the header) |
+| `Alt+Enter` or `F11` on its own | | Fullscreen / windowed (also the button in the header). **Not on the appliance:** it always fills the screen, the button is hidden and these keys do nothing, because leaving fullscreen there switches the panel to an unusable video mode. |
+
+The footer lists the keys above. Its **F12+D: Disks** entry belongs to a running game: in the hub it does nothing (see Live emulation below). On a laptop the function keys may need `Fn` held (or Fn Lock on) before `F11` or `F12` reach the kiosk.
 
 The mouse works everywhere. The header has the tabs and **Quick DOS** (boot plain DOSBox-X); the footer ends with **Exit to Desktop** (**Restart Kiosk** on the appliance), which asks first.
 
@@ -213,7 +215,7 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
      - Run **Scan Disk for Software** after the install; scans are not automatic.
    - **Data safety:** point **Use Existing HDD Image** at an image you care about and create the machine. The image is not truncated, and its geometry is kept.
 5. **Default boot:** **Set as Default Boot** on a game, then restart without `-kiosk-skip-countdown`; the countdown boots that game.
-6. **Fullscreen:** `Alt+Enter`, `F11`, or the header button switch between fullscreen and a window.
+6. **Fullscreen (desktop only):** `Alt+Enter`, `F11`, or the header button switch between fullscreen and a window. On the appliance they are disabled.
 7. **Remove:** **Remove** on a game asks for confirmation and removes only the catalog entry; disk image files are left alone.
 8. **Delete a machine:** **Delete** on a machine with games or applications on it names how many go with it and the first few titles ("Delete machine and N items"); disk image files are left alone. If the auto-boot target was the machine or one of its items, a toast says auto-boot now starts the default DOSBox-X shell.
 9. **Remove a pool image:** **Remove** in the Media Pool list, or **Remove from Pool...** in **Edit**, asks first, and says how many games or machines have the image in their caddy and will lose it.
@@ -238,7 +240,7 @@ Use a machine with `boot_mode = 'REAL_HDD_BOOT'` and a bootable FAT12/16/32 hard
 5. Launch an imported game whose title or folder contains unusual characters. The launch either works or is refused with a message; it never runs a mangled command.
 
 ### Phase 8: USB media, Safe Eject and exiting
-1. **USB media:** plug in a USB stick (or insert a CD) with disk images on it. A toast announces the volume. **Media Pool** lists it under **Removable USB / Optical Drives**, and its images join the pool with a **USB** badge; **Import USB Archive** imports an archive straight from the stick; with several archives on the sticks, the import dialog's **On USB** list picks which one. On Windows the kiosk watches removable and CD-ROM drive letters only: a USB hard disk or SSD that Windows reports as a fixed disk is not detected.
+1. **USB media:** plug in a USB stick (or insert a CD) with disk images on it. A toast announces the volume. On the appliance each stick is at `/run/media/kiosk/<label>`; a stick with game archives also adds **Import from USB (N)** next to **Import GOG / Steam** on **Games**, and **Browse...** in the import dialog lists the stick under **Locations**. **Media Pool** lists it under **Removable USB / Optical Drives**, and its images join the pool with a **USB** badge; **Import USB Archive** imports an archive straight from the stick; with several archives on the sticks, the import dialog's **On USB** list picks which one. On Windows the kiosk watches removable and CD-ROM drive letters only: a USB hard disk or SSD that Windows reports as a fixed disk is not detected.
 2. **Use from the stick:** bind an image from the stick to a caddy and launch it.
 3. **Safe Eject:** in **Media Pool**, press **Safe Eject** for the volume. When the OS confirms, a toast says *"Removable drive '<label>' disconnected."* and its images leave the pool. With a file on the stick open elsewhere, the eject fails and says so.
 4. **Unplug without ejecting:** pull the stick during a session; the guest drives that used it are ejected. **Rescan Drives** picks up changes made outside the kiosk.

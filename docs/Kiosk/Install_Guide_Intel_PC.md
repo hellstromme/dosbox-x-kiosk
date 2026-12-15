@@ -3,7 +3,7 @@
 A step-by-step guide to turning an Intel x86_64 PC or laptop into a dedicated DOSBox-X Kiosk appliance: you press the power button and the kiosk appears, with no desktop underneath.
 
 > [!WARNING]
-> **Untested on real hardware.** The appliance image has been built and boot-tested in QEMU (UEFI) only. Booting on a physical PC is still an open item in the [Phase 9 hardening plan](Phase9_Hardening_Plan.md) (9.5). Every step marked **(untested on hardware)** below is derived from the image's design and the QEMU tests, not from a real machine. Expect to hit problems, and use a spare PC and a spare drive.
+> **Lightly tested on real hardware.** The appliance image has been built and boot-tested in QEMU (UEFI), and booted once on a Lenovo U330 laptop (findings in section 6). Further hardware testing is still an open item in the [Phase 9 hardening plan](Phase9_Hardening_Plan.md) (9.5). Every step marked **(untested on hardware)** below is derived from the image's design and the QEMU tests, not from a real machine. Expect to hit problems, and use a spare PC and a spare drive.
 
 > [!CAUTION]
 > Flashing the image **erases the whole target drive**. Double-check the device before you write to it.
@@ -180,6 +180,12 @@ Enter the firmware setup at power-on (usually `F2`, `Del`, `F1` or `F10`, depend
 3. You are in the **hub**. See the [User Guide](Kiosk_User_Guide.md#2-controls) for the controls.
 
 The kiosk uses the screen's native resolution (`fullresolution = desktop`) and the `crt-aperture` shader.
+
+**What the first real-hardware boot (a Lenovo U330 laptop) showed:**
+- **Fullscreen cannot be left.** The hub's **Fullscreen / Windowed** button and `F11` / `Alt+Enter` used to switch the panel to a small, unusable video mode with no way back. On the appliance the kiosk always owns the display, so the button is gone and those keys do nothing. If you boot an older image, avoid them (a reboot is the only way back).
+- **`F12+D` does nothing in the hub.** It opens the disk overlay of a *running game*, and the hub footer now says "In a game". The hub keys are the arrows, `Enter`, `Q`/`E`, `M` and `C`. On a laptop the function row often needs `Fn` (or Fn Lock) before `F11` / `F12` reach the kiosk, so `Fn+F12` then `D` may be needed in a game. **Settings > Runtime Overlay Hotkey** can pick a key that needs no `Fn` (`Ctrl+<letter>`).
+- **USB sticks** are mounted at `/run/media/kiosk/<label>` and the toast appears once the mount works. There is no file manager: in the hub use **Games > Import from USB** (shown when the stick holds a GOG or Steam archive), or **Import GOG / Steam > Browse...**, whose **Locations** list shows the stick.
+- Still untested: audio, the GPU's shader path, the touchpad and Wi-Fi-free suspend behaviour on this laptop.
 
 ---
 

@@ -10295,6 +10295,20 @@ TEST(KioskPhase8Test, HostProfileDetectionAndSystemdNoOp) {
     KioskHost::NotifySystemdStopping();
 }
 
+TEST(KioskPhase8Test, FullscreenToggleDisabledOnlyOnApplianceProfile) {
+    // The fullscreen toggle follows the host profile: desktop keeps it, the KMSDRM appliance (where
+    // "windowed" is a mode switch the user cannot undo) refuses it
+    EXPECT_EQ(KioskHost::IsFullscreenToggleDisabled(),
+              KioskHost::DetectHostProfile() == KioskHostProfile::APPLIANCE_KMSDRM);
+#if !defined(_WIN32)
+    const char* old_env = std::getenv("DOSBOX_KIOSK_APPLIANCE");
+    const std::string old_value = old_env ? old_env : "";
+    setenv("DOSBOX_KIOSK_APPLIANCE", "1", 1);
+    EXPECT_TRUE(KioskHost::IsFullscreenToggleDisabled());
+    if (old_env) setenv("DOSBOX_KIOSK_APPLIANCE", old_value.c_str(), 1); else unsetenv("DOSBOX_KIOSK_APPLIANCE");
+#endif
+}
+
 TEST(KioskPhase8Test, UsbBridgeExtensionAndArchiveClassification) {
     EXPECT_TRUE(KioskUsbBridge::IsSupportedDiskImageExtension("disk1.img"));
     EXPECT_TRUE(KioskUsbBridge::IsSupportedDiskImageExtension("DISK2.IMA"));

@@ -2993,6 +2993,12 @@ void modeSwitched(bool full) {
 
 void GFX_SwitchFullScreen(void)
 {
+#if defined(C_KIOSK)
+    // The KMSDRM appliance owns the whole display; leaving fullscreen there changes the video mode
+    if (KioskManager::GetInstance().IsKioskModeActive() && KioskHost::IsFullscreenToggleDisabled()) {
+        return;
+    }
+#endif
 #if defined(USE_TTF)
 #if DOSBOXMENU_TYPE == DOSBOXMENU_HMENU
     if (ttf.fullScrn && ttf.inUse && !control->opt_nomenu && static_cast<Section_prop *>(control->GetSection("sdl"))->Get_bool("showmenu")) {
@@ -11306,6 +11312,9 @@ void Kiosk_ApplyPreBootFullscreen(bool enable) {
 #if defined(C_SDL2)
     if (sdl.desktop.prevent_fullscreen || sdl.window == NULL) {
         return;
+    }
+    if (!enable && KioskHost::IsFullscreenToggleDisabled()) {
+        return; // Appliance: no window to go back to (see KioskHost::IsFullscreenToggleDisabled)
     }
     if (SDL_SetWindowFullscreen(sdl.window, enable ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) {
         LOG_MSG("KIOSK: SDL_SetWindowFullscreen(%d) failed: %s", enable ? 1 : 0, SDL_GetError());

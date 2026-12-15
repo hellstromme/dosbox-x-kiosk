@@ -1096,14 +1096,17 @@ void KioskUI::RenderInteractiveShell() {
             GetManager().RequestDefaultDosboxLaunch();
         }
 
-        const bool is_fs = Kiosk_IsPreBootFullscreen();
-        const char* fs_label = is_fs ? "Windowed" : "Fullscreen";
-        const float fs_btn_w = ImGui::CalcTextSize(fs_label).x + pad_x + 8.0f;
-        if (ImGui::GetItemRectMax().x + 8.0f + fs_btn_w <= win_right) {
-            ImGui::SameLine(0.0f, 8.0f);
-        }
-        if (ImGui::Button(fs_label, ImVec2(fs_btn_w, 30.0f))) {
-            Kiosk_TogglePreBootFullscreen();
+        // Not on the appliance, where the kiosk always owns the whole display
+        if (!KioskHost::IsFullscreenToggleDisabled()) {
+            const bool is_fs = Kiosk_IsPreBootFullscreen();
+            const char* fs_label = is_fs ? "Windowed" : "Fullscreen";
+            const float fs_btn_w = ImGui::CalcTextSize(fs_label).x + pad_x + 8.0f;
+            if (ImGui::GetItemRectMax().x + 8.0f + fs_btn_w <= win_right) {
+                ImGui::SameLine(0.0f, 8.0f);
+            }
+            if (ImGui::Button(fs_label, ImVec2(fs_btn_w, 30.0f))) {
+                Kiosk_TogglePreBootFullscreen();
+            }
         }
 
         ImGui::Spacing();
@@ -1132,8 +1135,8 @@ void KioskUI::RenderInteractiveShell() {
         if (overlay_key.empty()) overlay_key = KioskManager::kDefaultOverlayHotkey;
         const std::string hint_text = (vp_size.x >= 960.0f)
             ? "Arrows/D-Pad: Browse  |  Q/E or LB/RB: Tabs  |  Enter/A: Launch  |  M/Start: Actions  |  C/X: Caddy  |  " +
-                  overlay_key + ": Disks"
-            : "Arrows/D-Pad: Browse | Enter/A: Launch | M/Start: Actions | " + overlay_key + ": Disks";
+                  "In a game, " + overlay_key + ": Disks"
+            : "Arrows/D-Pad: Browse | Enter/A: Launch | M/Start: Actions | In a game, " + overlay_key + ": Disks";
         ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
         ImGui::TextUnformatted(hint_text.c_str());
         ImGui::PopStyleColor();
