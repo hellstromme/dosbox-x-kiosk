@@ -2,6 +2,8 @@
 
 This directory contains the host-layer packaging for both **Buildroot Old-Laptop Appliances** and **systemd-based Linux Kiosk setups**, complementing **Desktop "Big Picture" Mode** on Windows and Linux.
 
+For a step-by-step walkthrough of putting the appliance on an Intel PC, see the [Intel PC install guide](../../docs/Kiosk/Install_Guide_Intel_PC.md).
+
 ---
 
 ## 1. Desktop "Big Picture" Mode (Windows 10/11 & Desktop Linux)
