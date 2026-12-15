@@ -63,6 +63,10 @@ KIOSK=$PWD/dosbox-x-kiosk
 git clone --branch 2025.02.20 --depth 1 https://gitlab.com/buildroot.org/buildroot.git
 cd buildroot
 
+# 2b. WSL2 only: Buildroot refuses a PATH containing spaces (Windows entries such as
+#     "Program Files" are appended to it). Use a clean PATH for this shell
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
 # 3. Configure with the kiosk's BR2_EXTERNAL tree
 make O=$HOME/br-out BR2_EXTERNAL=$KIOSK/contrib/kiosk/buildroot dosbox_x_kiosk_x86_64_defconfig
 
@@ -99,6 +103,12 @@ It prints PASS or FAIL for each check, and leaves `screen.png` and logs in the o
 ### WSL2 notes
 
 - Install Ubuntu with `wsl --install -d Ubuntu`, then do the whole build inside it.
+- **Clean `PATH`:** WSL appends your Windows `PATH` to the Linux one, and entries like `C:\Program Files` contain spaces, so `make` stops with *"Your PATH contains spaces, TABs, and/or newline (\n) characters"*. Either run the `export PATH=...` line from step 2b in every new shell, or stop WSL appending Windows entries for good: put this in `/etc/wsl.conf` inside Ubuntu, then run `wsl --shutdown` from Windows and reopen Ubuntu:
+  ```ini
+  [interop]
+  appendWindowsPath = false
+  ```
+  (With that setting, Windows programs such as `explorer.exe` are no longer on the Linux `PATH`. Copying files out through `/mnt/c/...` still works.)
 - WSL2 may cap its memory at half your RAM. If the build is killed, raise the limit in `%UserProfile%\.wslconfig` (`[wsl2]` then `memory=14GB`), run `wsl --shutdown` and start again.
 - Copy the finished image out to Windows for flashing, for example:
   ```bash
@@ -227,7 +237,7 @@ A USB SSD or hard disk with a **fixed**-disk flag is not picked up as removable 
 | Toast: *"Library restored from the last backup; recent changes may be lost."* | The catalog was damaged and has been replaced by `catalog.db.bak`. |
 | USB stick not detected | The stick needs a filesystem the kernel reads (FAT32, exFAT, ext4 are the likely candidates; confirm exFAT on your build). Use **Rescan Drives** in **Media Pool**. |
 | Build fails or is killed | Almost always memory: lower `BR2_JLEVEL` (the default here is 4), and on WSL2 raise the memory in `.wslconfig`. Re-run the same `make` to resume. |
-| `Buildroot refuses a PATH containing spaces` | On WSL2: `PATH=$(echo "$PATH" | tr ':' '\n' | grep -v '^/mnt/' | paste -sd:) make ...` |
+| `Your PATH contains spaces, TABs, and/or newline (\n) characters` (`make: *** [support/dependencies/dependencies.mk:27: dependencies] Error 1`) | WSL2 has appended your Windows `PATH`. Run `export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` and re-run `make`, or set `appendWindowsPath = false` under `[interop]` in `/etc/wsl.conf` and run `wsl --shutdown` (see [WSL2 notes](#wsl2-notes)). |
 
 If something fails on real hardware, please note the PC model, its GPU, and the serial/console output, and add it to the Phase 9 hardening plan (9.5): it is exactly the information that is missing.
 
