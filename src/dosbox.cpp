@@ -794,6 +794,7 @@ static void DOSBOX_UnlockSpeed( bool pressed ) {
         LOG_MSG("Fast Forward OFF");
         ticksLocked = false;
         turbolasttick = 0;
+        SetVal("cpu", "turbo", "false");
         if (autoadjust) {
             autoadjust = false;
             CPU_CycleAutoAdjust = true;
@@ -3254,6 +3255,11 @@ void DOSBOX_SetupConfigSections(void) {
     Pint->SetMinMax(-50,50);
     Pint->Set_help("The percentage adjustment for use with the \"Emulate CPU speed\" feature. Default is 0 (no adjustment), but you can adjust it (between -25% and 25%) if necessary.");
 
+    Pbool = secprop->Add_bool("background throttle",Property::Changeable::OnlyAtStart,true);
+    Pbool->Set_help("Reduce CPU cycles and suspend automatic cycle adjustment when DOSBox-X loses focus.\n"
+                    "Set to false to keep automatic cycle adjustment active in the background.\n"
+                    "Does not change window priority, pause behavior or Turbo mode.");
+
     Pbool = secprop->Add_bool("turbo",Property::Changeable::Always,false);
     Pbool->Set_help("Enables Turbo (Fast Forward) mode to speed up operations.");
     Pbool->SetBasic(true);
@@ -3863,7 +3869,7 @@ void DOSBOX_SetupConfigSections(void) {
             Pbool->Set_help(
                 "Prefer Bluetooth HFP (Hands-Free Profile) microphone mode.\n"
                 "This allows using the microphone of a BT headset but reduces\n"
-                "audio quality (typically 8kHz–16kHz telephone quality).\n"
+                "audio quality (typically 8kHz-16kHz telephone quality).\n"
                 "When disabled, higher-quality microphones are preferred."
             );
             Pbool->SetBasic(true);
