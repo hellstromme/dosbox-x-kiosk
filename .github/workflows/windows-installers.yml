@@ -104,10 +104,10 @@ jobs:
             echo "::group::Unit test: ${exe#$top/}"
             rm -f tests.log gtest-result.xml
             rc=0
-            "$exe" -tests --gtest_output=xml:gtest-result.xml -set waitonerror=false -set logfile=tests.log || rc=$?
-            [ -f tests.log ] && tail -n 60 tests.log
+            GTEST_OUTPUT=xml:gtest-result.xml "$exe" -tests -set waitonerror=false -set logfile=tests.log || rc=$?
+            if [ -f tests.log ]; then tail -n 60 tests.log; fi
             # The Windows GUI exe hides gtest's console output; the XML report names the failed tests
-            [ -f gtest-result.xml ] && grep -B3 -A8 "<failure" gtest-result.xml | head -n 150
+            if [ -f gtest-result.xml ]; then grep -B3 -A8 "<failure" gtest-result.xml | head -n 150 || true; fi
             echo "::endgroup::"
             echo "Unit test ${exe#$top/} exit code: $rc"
             if [ $rc -ne 0 ]; then failed="$failed ${exe#$top/}"; fi
