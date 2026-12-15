@@ -3,6 +3,22 @@ CONFIG_SQUASHFS=y
 CONFIG_SQUASHFS_ZSTD=y
 CONFIG_OVERLAY_FS=y
 
+# Sound: Intel HDA (laptop and desktop codecs, HDMI/DP audio) and USB audio, built in so the card
+# exists before the session starts. The first real-hardware boot played no sound.
+CONFIG_SOUND=y
+CONFIG_SND=y
+CONFIG_SND_PCI=y
+CONFIG_SND_HDA_INTEL=y
+CONFIG_SND_HDA_CODEC_REALTEK=y
+CONFIG_SND_HDA_CODEC_ANALOG=y
+CONFIG_SND_HDA_CODEC_SIGMATEL=y
+CONFIG_SND_HDA_CODEC_VIA=y
+CONFIG_SND_HDA_CODEC_CONEXANT=y
+CONFIG_SND_HDA_CODEC_CIRRUS=y
+CONFIG_SND_HDA_CODEC_HDMI=y
+CONFIG_SND_HDA_CODEC_GENERIC=y
+CONFIG_SND_USB_AUDIO=y
+
 # KMS display drivers beyond x86_64_defconfig's i915 and virtio-gpu: Bochs/QEMU std VGA
 # (the QEMU boot test), and simpledrm on the firmware framebuffer for GPUs without a driver
 CONFIG_DRM_BOCHS=y

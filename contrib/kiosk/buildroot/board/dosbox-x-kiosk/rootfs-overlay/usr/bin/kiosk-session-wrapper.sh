@@ -16,6 +16,10 @@ export SDL_RENDER_VSYNC=1
 export XDG_RUNTIME_DIR="$RUNTIME"
 export MESA_SHADER_CACHE_DIR="$DATA/cache/mesa"
 export DOSBOX_KIOSK_APPLIANCE=1
+# The sound card (not an HDMI output) with every output unmuted; see kiosk-audio-init.sh and
+# /etc/asound.conf. A failure leaves card 0.
+KIOSK_ALSA_CARD="$(/usr/libexec/kiosk-audio-init.sh 2>/dev/null || echo 0)"
+export KIOSK_ALSA_CARD
 
 # Session files (dispatch images, session configs) live in a private runtime directory
 mkdir -p "$RUNTIME" /run/media/kiosk

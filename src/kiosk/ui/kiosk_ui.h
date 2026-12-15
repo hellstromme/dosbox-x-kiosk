@@ -145,6 +145,7 @@ private:
     // Sets io.DisplaySize / DisplayFramebufferScale and m_ui_scale for a window of window_size
     void ApplyUiScale(const ImVec2& window_size, const ImVec2& framebuffer_scale);
     void RenderSettingsTab();
+    void RenderDisplaySettings(); // Settings > Display (kiosk base configuration file)
     void LoadSettingsDraft();
     // Applies the draft's theme on Settings, the saved one elsewhere, when it is not showing.
     // Only at a frame's start (EnsureCatalogCacheLoaded), outside any PushStyleColor scope whose

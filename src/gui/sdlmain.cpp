@@ -9764,6 +9764,25 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
         control->ParseEnv(environ);
 #endif
 
+#if defined(C_KIOSK)
+        /* The kiosk's base configuration (fullscreen, output, shader, aspect) is otherwise first
+         * read when a game is launched, after the window exists: the hub itself would start in
+         * whatever mode DOSBox-X defaults to (windowed, which under KMSDRM is a small video mode). */
+        if (KioskManager::GetInstance().IsKioskModeActive()) {
+            if (!control->opt_kiosk_conf.empty()) {
+                control->ParseConfigFile(control->opt_kiosk_conf.c_str());
+            }
+            if (KioskHost::IsFullscreenToggleDisabled()) {
+                /* The appliance always fills its panel at the panel's own mode */
+                Section* sdl_section = control->GetSection("sdl");
+                if (sdl_section != NULL) {
+                    sdl_section->HandleInputline("fullscreen=true");
+                    sdl_section->HandleInputline("fullresolution=desktop");
+                }
+            }
+        }
+#endif
+
         /* -- initialize logging first, so that higher level inits can report problems to the log file */
         LOG::Init();
 

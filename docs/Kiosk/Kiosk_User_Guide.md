@@ -86,7 +86,7 @@ The countdown screen shows these as a legend; it has no buttons.
 | `M` | `Start` | Context actions (favorite, caddy, set as default boot, remove or delete) |
 | `Alt+Enter` or `F11` on its own | | Fullscreen / windowed (also the button in the header). **Not on the appliance:** it always fills the screen, the button is hidden and these keys do nothing, because leaving fullscreen there switches the panel to an unusable video mode. |
 
-The footer lists the keys above. Its **F12+D: Disks** entry belongs to a running game: in the hub it does nothing (see Live emulation below). On a laptop the function keys may need `Fn` held (or Fn Lock on) before `F11` or `F12` reach the kiosk.
+**Settings > Display** (when the kiosk was started with `-kiosk-conf`, as on the appliance) sets scaling, shader and picture shape in the base configuration file; scaling applies after the kiosk restarts, the rest from the next game. The footer lists the keys above. Its **F12+D: Disks** entry belongs to a running game: in the hub it does nothing (see Live emulation below). On a laptop the function keys may need `Fn` held (or Fn Lock on) before `F11` or `F12` reach the kiosk.
 
 The mouse works everywhere. The header has the tabs and **Quick DOS** (boot plain DOSBox-X); the footer ends with **Exit to Desktop** (**Restart Kiosk** on the appliance), which asks first.
 

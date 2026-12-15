@@ -333,6 +333,11 @@ bool KioskManager::Initialize(const std::string& db_path, const std::string& bas
     return true;
 }
 
+std::string KioskManager::GetBaseConfPath() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_base_conf_path;
+}
+
 void KioskManager::RunMainLoop() {
     LOG_MSG("KIOSK: Entering Kiosk Main Loop (State: %d)", static_cast<int>(m_state.load()));
 

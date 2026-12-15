@@ -17,6 +17,7 @@
 #include "../kiosk_db.h"
 #include "../kiosk_frontend.h"
 #include "../kiosk_host.h"
+#include "../machine/config_synthesizer.h"
 #include "logging.h"
 #include "imgui.h"
 #include "imgui_internal.h" // ImGui::FindWindowByName: has the toast window been measured?
@@ -977,6 +978,8 @@ void KioskUI::RenderSettingsTab() {
 
     ImGui::Checkbox("Auto-mount removable USB DOCUMENTS folder as Drive E:", &m_settings_draft.auto_mount_usb_docs);
 
+    RenderDisplaySettings();
+
     ImGui::Spacing();
     static const KioskHostProfile host_profile = KioskHost::DetectHostProfile();
     static const std::string cached_data_root = KioskHost::GetDataRootDir();
@@ -1003,6 +1006,86 @@ void KioskUI::RenderSettingsTab() {
         ImGui::TextUnformatted("Unsaved changes");
         ImGui::PopStyleColor();
     }
+}
+
+// Settings > Display: scaling, shader and aspect, kept in the kiosk base configuration file
+// (-kiosk-conf), which is read when the kiosk starts and again for every game. Shown only when
+// there is such a file.
+void KioskUI::RenderDisplaySettings() {
+    static const char* const kScalingLabels[3] = {
+        "Fill the screen (keeps the picture's shape)", "Whole-number scaling only (sharpest, can be small)",
+        "Fill the screen, smoothed"};
+    static const char* const kScalingValues[3] = {"openglnb", "openglpp", "opengl"};
+    static const char* const kShaderLabels[3] = {"CRT scanlines", "Sharp pixels", "None"};
+    static const char* const kShaderValues[3] = {"crt-aperture.glsl", "sharp", "none"};
+    static const char* const kAspectLabels[2] = {"Correct to 4:3 (as on a CRT)", "Square pixels (wider picture)"};
+    static const char* const kAspectValues[2] = {"true", "false"};
+
+    const std::string conf_path = GetManager().GetBaseConfPath();
+    if (conf_path.empty()) return;
+
+    // Cached: loaded again only when the file's path changes or the user applies
+    static std::string loaded_path;
+    static bool conf_readable = false;
+    static int scaling_idx = 0, shader_idx = 0, aspect_idx = 0;
+    if (loaded_path != conf_path) {
+        loaded_path = conf_path;
+        conf_readable = false;
+        std::string text;
+        if (std::FILE* f = KioskHost::OpenFile(conf_path, "r")) {
+            char buf[4096];
+            size_t n = 0;
+            while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+            std::fclose(f);
+            conf_readable = true;
+        }
+        const std::string out = ConfigSynthesizer::GetConfValue(text, "sdl", "output");
+        const std::string shader = ConfigSynthesizer::GetConfValue(text, "render", "glshader");
+        const std::string aspect = ConfigSynthesizer::GetConfValue(text, "render", "aspect");
+        scaling_idx = shader_idx = aspect_idx = 0;
+        for (int i = 0; i < 3; ++i) if (out == kScalingValues[i]) scaling_idx = i;
+        for (int i = 0; i < 3; ++i) if (shader == kShaderValues[i]) shader_idx = i;
+        if (aspect == "false") aspect_idx = 1;
+    }
+    if (!conf_readable) return;
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Display");
+    ImGui::Combo("Scaling##DispScaling", &scaling_idx, kScalingLabels, 3);
+    ImGui::Combo("Look##DispShader", &shader_idx, kShaderLabels, 3);
+    ImGui::Combo("Picture shape##DispAspect", &aspect_idx, kAspectLabels, 2);
+    if (ImGui::Button("Apply Display Settings", ImVec2(230.0f, 32.0f))) {
+        std::string text;
+        if (std::FILE* f = KioskHost::OpenFile(conf_path, "r")) {
+            char buf[4096];
+            size_t n = 0;
+            while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+            std::fclose(f);
+        }
+        text = ConfigSynthesizer::SetConfValue(text, "sdl", "output", kScalingValues[scaling_idx]);
+        text = ConfigSynthesizer::SetConfValue(text, "render", "glshader", kShaderValues[shader_idx]);
+        text = ConfigSynthesizer::SetConfValue(text, "render", "aspect", kAspectValues[aspect_idx]);
+        const std::string tmp_path = conf_path + ".tmp";
+        std::FILE* out = KioskHost::OpenFile(tmp_path, "w");
+        bool saved = false;
+        if (out != nullptr) {
+            const bool wrote = std::fwrite(text.data(), 1, text.size(), out) == text.size();
+            const bool closed = (std::fclose(out) == 0);
+            saved = wrote && closed && KioskHost::MoveFileReplacing(tmp_path, conf_path);
+            if (!saved) KioskHost::RemoveFile(tmp_path);
+        }
+        ShowToast(saved ? "Display settings saved. Scaling applies after " + std::string(ExitWording().action) +
+                              "; the rest from the next game."
+                        : "Could not save the display settings (is the data partition read-only?).",
+                  5.0f);
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
+    ImGui::TextWrapped("Saved in %s. Whole-number scaling keeps every pixel square but leaves borders on "
+                       "screens that are not a multiple of the game's size.",
+                       conf_path.c_str());
+    ImGui::PopStyleColor();
 }
 
 void KioskUI::RenderToastOverlay(float delta_sec) {

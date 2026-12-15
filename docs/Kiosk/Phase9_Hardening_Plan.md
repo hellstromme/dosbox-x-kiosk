@@ -898,6 +898,10 @@ Extended: `RealHddMachineOnlyBootMountsIdleDispatchVolumeWithoutKioskGoBat` (the
 - **Hub hotkeys (partly explained).** The footer advertised `F12+D: Disks`, which only acts in a running game, and `F11`/`F12` often need `Fn` on a laptop. The footer now says "In a game". Other hub keys were not shown failing in code review; they await the log from the device.
 - **USB stick location (discoverability).** Sticks mount at `/run/media/kiosk/<label>` and the picker's Locations list already showed them, but the only prompts were a toast saying "open Media Pool" and a button on the Media Pool tab. Added **Import from USB (N)** on Games, a mount-path hint in the import dialog, and a corrected toast.
 
+- **Small picture (fixed, unverified on hardware).** `-kiosk-conf` was only parsed after `GUI_StartUp`, so the hub window used DOSBox-X defaults (windowed) and `output` never applied at start-up. It is now parsed right after the environment, the appliance forces `fullscreen=true` and `fullresolution=desktop`, and the default `output` is `openglnb` instead of whole-number `openglpp`. Settings > Display edits the file (`ConfigSynthesizer::GetConfValue/SetConfValue`).
+- **No sound (fixed, unverified on hardware).** New `kiosk-audio-init.sh` (first non-HDMI card, unmute, log), `KIOSK_ALSA_CARD` read by `/etc/asound.conf`, and explicit HDA kernel options.
+- **USB picker.** Locations lists each stick as `USB: <label>`.
+
 ### §9.5: innoextract in the appliance image (part 25)
 
 **Cause.** Part 24 found that a GOG `setup_*.exe` cannot be imported on the appliance: `innoextract` was not in the image.
