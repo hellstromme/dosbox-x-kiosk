@@ -8,6 +8,7 @@ FALLBACK_ID="$4"
 FS_TYPE="$5"
 
 MOUNT_BASE="/run/media/kiosk"
+LOG="/run/kiosk-usb-mount.log"
 STATE_DIR="${MOUNT_BASE}/.mounts"
 DEV_BASE="$(basename "$DEVNODE")"
 STATE_FILE="${STATE_DIR}/${DEV_BASE}"
@@ -53,7 +54,8 @@ case "$ACTION" in
         MOUNTED=0
         case "$FS_TYPE" in
             vfat|msdos)
-                if mount -o "rw,noexec,nosuid,nodev,flush,uid=${KIOSK_UID},gid=${KIOSK_GID}" "$DEVNODE" "$MOUNT_POINT" 2>/dev/null; then
+                if mount -o "rw,noexec,nosuid,nodev,flush,uid=${KIOSK_UID},gid=${KIOSK_GID},iocharset=utf8" "$DEVNODE" "$MOUNT_POINT" 2>>"$LOG" || \
+                   mount -o "rw,noexec,nosuid,nodev,flush,uid=${KIOSK_UID},gid=${KIOSK_GID}" "$DEVNODE" "$MOUNT_POINT" 2>>"$LOG"; then
                     MOUNTED=1
                 fi
                 ;;
@@ -75,7 +77,8 @@ case "$ACTION" in
                 ;;
         esac
         if [ "$MOUNTED" -eq 0 ]; then
-            if mount -o ro,noexec,nosuid,nodev "$DEVNODE" "$MOUNT_POINT" 2>/dev/null; then
+            echo "$DEVNODE ($FS_TYPE): read-write mount failed, trying read-only" >>"$LOG"
+            if mount -o ro,noexec,nosuid,nodev "$DEVNODE" "$MOUNT_POINT" 2>>"$LOG"; then
                 MOUNTED=1
             fi
         fi
