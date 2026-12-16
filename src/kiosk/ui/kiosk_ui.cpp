@@ -1121,12 +1121,41 @@ void KioskUI::RenderDiagnosticsSettings() {
     ImGui::Separator();
     ImGui::Spacing();
     ImGui::TextUnformatted("Diagnostics");
+    // Which stick: the user's choice, else the first that is not part of the kiosk's own drive
+    // (the boot stick's partitions are labelled KIOSK_*, and its FAT partition shows up as a volume)
+    const std::vector<UsbVolumeInfo> volumes = Core().usb.GetActiveVolumes();
+    static std::string chosen_mount;
+    size_t sel = volumes.size();
+    for (size_t i = 0; i < volumes.size(); ++i) {
+        if (volumes[i].mount_path == chosen_mount) sel = i;
+    }
+    if (sel == volumes.size()) {
+        for (size_t i = 0; i < volumes.size() && sel == volumes.size(); ++i) {
+            if (volumes[i].mount_path.find("/KIOSK_") == std::string::npos && volumes[i].volume_label.find("KIOSK_") == std::string::npos) sel = i;
+        }
+        if (sel == volumes.size() && !volumes.empty()) sel = 0;
+    }
+    if (!volumes.empty()) {
+        const std::string preview = volumes[sel].volume_label + " (" + volumes[sel].mount_path + ")";
+        ImGui::SetNextItemWidth(420.0f);
+        if (ImGui::BeginCombo("Save to##DiagVolume", KioskDisplayText(preview).c_str())) {
+            for (size_t i = 0; i < volumes.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                const std::string item = volumes[i].volume_label + " (" + volumes[i].mount_path + ")";
+                if (ImGui::Selectable(KioskDisplayText(item).c_str(), i == sel)) {
+                    chosen_mount = volumes[i].mount_path;
+                    sel = i;
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+    }
     if (ImGui::Button("Save Logs to USB Stick", ImVec2(230.0f, 32.0f))) {
-        const std::vector<UsbVolumeInfo> volumes = Core().usb.GetActiveVolumes();
         if (volumes.empty()) {
             ShowToast("Plug in a USB stick first.", 4.0f);
         } else {
-            const std::string dir = KioskHost::JoinPath(volumes[0].mount_path, "kiosk-diagnostics");
+            const std::string dir = KioskHost::JoinPath(volumes[sel].mount_path, "kiosk-diagnostics");
             KioskHost::EnsureDirectoryRecursive(dir);
             const std::string data = KioskHost::GetDataRootDir();
             int copied = 0;
@@ -1136,14 +1165,14 @@ void KioskUI::RenderDiagnosticsSettings() {
             copied += CopyHostFile("/run/kiosk-audio.log", KioskHost::JoinPath(dir, "kiosk-audio.log")) ? 1 : 0;
             copied += CopyHostFile(KioskHost::GetDefaultBaseConfPath(), KioskHost::JoinPath(dir, "kiosk_base.conf")) ? 1 : 0;
             ShowToast(copied > 0 ? "Saved " + std::to_string(copied) + " file(s) to kiosk-diagnostics on '" +
-                                       volumes[0].volume_label + "'. Press Safe Eject before removing it."
+                                       volumes[sel].volume_label + "'. Press Safe Eject before removing it."
                                  : "Could not write to the USB stick (is it read-only?).",
                       6.0f);
         }
     }
     ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
     ImGui::TextWrapped("Copies the kiosk log, the sound log and the base configuration to a kiosk-diagnostics folder "
-                       "on the first USB stick. For a display problem, start the game, press F12+D once, resume, "
+                       "on the stick chosen above (a FAT32 stick reads best on Windows). For a display problem, start the game, press F12+D once, resume, "
                        "then save the logs.");
     ImGui::PopStyleColor();
 }
