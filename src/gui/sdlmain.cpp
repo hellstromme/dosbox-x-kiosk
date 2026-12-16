@@ -2994,8 +2994,10 @@ void modeSwitched(bool full) {
 void GFX_SwitchFullScreen(void)
 {
 #if defined(C_KIOSK)
-    // The KMSDRM appliance owns the whole display; leaving fullscreen there changes the video mode
-    if (KioskManager::GetInstance().IsKioskModeActive() && KioskHost::IsFullscreenToggleDisabled()) {
+    // The KMSDRM appliance owns the whole display; leaving fullscreen there changes the video mode.
+    // Entering fullscreen (startup, with fullscreen=true) must still work, or the picture is never scaled.
+    if (KioskManager::GetInstance().IsKioskModeActive() && KioskHost::IsFullscreenToggleDisabled() &&
+        sdl.desktop.fullscreen) {
         return;
     }
 #endif
