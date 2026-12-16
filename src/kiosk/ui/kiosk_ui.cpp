@@ -988,6 +988,7 @@ void KioskUI::RenderSettingsTab() {
     ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
     ImGui::Text("Host Profile: %s", KioskHost::GetHostProfileDisplayName(host_profile));
     ImGui::Text("Data Root:    %s", cached_data_root.c_str());
+    ImGui::Text("Build:        %s %s", __DATE__, __TIME__); // Tells a stale image from a current one
     ImGui::PopStyleColor();
 
     ImGui::Spacing();
