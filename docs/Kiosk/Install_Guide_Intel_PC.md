@@ -88,6 +88,12 @@ It is a raw disk image with a GPT partition table and three partitions:
 | `KIOSK_ROOT` | 1.5 GB | Read-only SquashFS root |
 | `KIOSK_DATA` | 1 GB (grows) | ext4: your catalog, games, disk images, logs |
 
+**After you change or update the kiosk's source** (a `git pull`, a different branch), a plain `make` does not notice: the kiosk package is built from your local checkout and Buildroot treats it as up to date, so the old binary ends up in the new image. Force it, from the `buildroot` folder (the `O=` is needed because the build is out of tree):
+
+```bash
+make O=$HOME/br-out dosbox-x-kiosk-rebuild all BR2_JLEVEL=4
+```
+
 If the build is killed part-way (usually out of memory), lower `BR2_JLEVEL` and run the same `make` again: it carries on from where it stopped.
 
 ### Check it in QEMU first (recommended)
