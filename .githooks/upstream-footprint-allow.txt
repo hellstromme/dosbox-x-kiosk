@@ -75,6 +75,10 @@ vs/config.h	+	#if !defined(C_KIOSK) && defined(C_SDL2)
 vs/config.h	+	#define C_KIOSK 1
 vs/config.h	+	#endif
 vs/config.h	+	
+vs/config.h	+	/* OSFREE builds stub out fatDrive and the rest of the DOS side the kiosk is built on */
+vs/config.h	+	#if defined(C_OSFREE) && defined(C_KIOSK)
+vs/config.h	+	#undef C_KIOSK
+vs/config.h	+	#endif
 
 # CI only, not compiled: the Intel macOS job runs on manual dispatch only (Homebrew builds everything from source there), and the Windows installers unit-test step runs every configuration and names the failing one.
 .github/workflows/macos.yml	-	    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
