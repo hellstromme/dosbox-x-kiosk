@@ -423,7 +423,7 @@ std::string BootInjector::SynthesizeKioskGoBat(
     if (UsesWin9xWaiter(item)) {
         // Windows cannot read the B: dispatch floppy, so DOS copies the waiter to C: first. The
         // waiter starts the program, waits for it and shuts Windows down (APM power-off).
-        ss << "COPY B:\\KIOSKWT.EXE C:\\KIOSKWT.EXE >NUL\r\n"
+        ss << "COPY /Y B:\\KIOSKWT.EXE C:\\KIOSKWT.EXE >NUL\r\n"
            << "C:\\WINDOWS\\WIN.COM C:\\KIOSKWT.EXE " << launch.exe;
         if (!launch.arguments.empty()) {
             ss << " " << launch.arguments;

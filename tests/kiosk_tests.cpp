@@ -3755,7 +3755,7 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
     // A returning Win9x launch copies the waiter to C: (Windows cannot read B:) and starts the
     // program through it; the waiter shuts Windows down when the program exits
     EXPECT_TRUE(BootInjector::UsesWin9xWaiter(win9x_game));
-    const size_t copy_pos = bat_win9x.find("COPY B:\\KIOSKWT.EXE C:\\KIOSKWT.EXE >NUL\r\n");
+    const size_t copy_pos = bat_win9x.find("COPY /Y B:\\KIOSKWT.EXE C:\\KIOSKWT.EXE >NUL\r\n");
     const size_t win_pos = bat_win9x.find("C:\\WINDOWS\\WIN.COM C:\\KIOSKWT.EXE HL.EXE -console -game cstrike\r\n");
     ASSERT_NE(std::string::npos, copy_pos);
     ASSERT_NE(std::string::npos, win_pos);
