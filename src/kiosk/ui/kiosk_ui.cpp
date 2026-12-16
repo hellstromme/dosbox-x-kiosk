@@ -18,6 +18,7 @@
 #include "../kiosk_frontend.h"
 #include "../kiosk_host.h"
 #include "../machine/config_synthesizer.h"
+#include "../ingest/usb_bridge.h"
 #include "logging.h"
 #include "imgui.h"
 #include "imgui_internal.h" // ImGui::FindWindowByName: has the toast window been measured?
@@ -979,6 +980,7 @@ void KioskUI::RenderSettingsTab() {
     ImGui::Checkbox("Auto-mount removable USB DOCUMENTS folder as Drive E:", &m_settings_draft.auto_mount_usb_docs);
 
     RenderDisplaySettings();
+    RenderDiagnosticsSettings();
 
     ImGui::Spacing();
     static const KioskHostProfile host_profile = KioskHost::DetectHostProfile();
@@ -1090,6 +1092,58 @@ void KioskUI::RenderDisplaySettings() {
     ImGui::TextWrapped("%s %s. Whole-number scaling keeps every pixel square but leaves borders on "
                        "screens that are not a multiple of the game's size.",
                        conf_readable ? "Saved in" : "No file yet; Apply creates", conf_path.c_str());
+    ImGui::PopStyleColor();
+}
+
+namespace {
+// Copies a host file to dest; false when it cannot be read or written (a missing source is not an error worth a toast)
+bool CopyHostFile(const std::string& from, const std::string& to) {
+    std::FILE* in = KioskHost::OpenFile(from, "rb");
+    if (in == nullptr) return false;
+    std::FILE* out = KioskHost::OpenFile(to, "wb");
+    if (out == nullptr) { std::fclose(in); return false; }
+    char buf[8192];
+    size_t n = 0;
+    bool ok = true;
+    while ((n = std::fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (std::fwrite(buf, 1, n, out) != n) { ok = false; break; }
+    }
+    std::fclose(in);
+    return (std::fclose(out) == 0) && ok;
+}
+} // anonymous namespace
+
+// Settings > Diagnostics: the appliance has no reachable console (SDL owns the keyboard, so
+// Ctrl+Alt+F2 does nothing), so the logs go to a USB stick to be read on another PC.
+void KioskUI::RenderDiagnosticsSettings() {
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Diagnostics");
+    if (ImGui::Button("Save Logs to USB Stick", ImVec2(230.0f, 32.0f))) {
+        const std::vector<UsbVolumeInfo> volumes = Core().usb.GetActiveVolumes();
+        if (volumes.empty()) {
+            ShowToast("Plug in a USB stick first.", 4.0f);
+        } else {
+            const std::string dir = KioskHost::JoinPath(volumes[0].mount_path, "kiosk-diagnostics");
+            KioskHost::EnsureDirectoryRecursive(dir);
+            const std::string data = KioskHost::GetDataRootDir();
+            int copied = 0;
+            copied += CopyHostFile(KioskHost::JoinPath(KioskHost::JoinPath(data, "logs"), "current"),
+                                   KioskHost::JoinPath(dir, "dosbox-kiosk-log.txt")) ? 1 : 0;
+            copied += CopyHostFile("/run/dosbox-kiosk-logs/current", KioskHost::JoinPath(dir, "dosbox-kiosk-log-run.txt")) ? 1 : 0;
+            copied += CopyHostFile("/run/kiosk-audio.log", KioskHost::JoinPath(dir, "kiosk-audio.log")) ? 1 : 0;
+            copied += CopyHostFile(KioskHost::GetDefaultBaseConfPath(), KioskHost::JoinPath(dir, "kiosk_base.conf")) ? 1 : 0;
+            ShowToast(copied > 0 ? "Saved " + std::to_string(copied) + " file(s) to kiosk-diagnostics on '" +
+                                       volumes[0].volume_label + "'. Press Safe Eject before removing it."
+                                 : "Could not write to the USB stick (is it read-only?).",
+                      6.0f);
+        }
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
+    ImGui::TextWrapped("Copies the kiosk log, the sound log and the base configuration to a kiosk-diagnostics folder "
+                       "on the first USB stick. For a display problem, start the game, press F12+D once, resume, "
+                       "then save the logs.");
     ImGui::PopStyleColor();
 }
 

@@ -6173,6 +6173,8 @@ void GFX_Events() {
                 if (kstate == KioskState::STATE_EMULATION_RUNNING) {
                     /* normal_loop() opens the overlay between CPU slices; the events after the
                      * hotkey stay queued for the overlay loop */
+                    extern std::string Kiosk_DescribeDisplay(void);
+                    LOG_MSG("%s", Kiosk_DescribeDisplay().c_str());
                     Kiosk_RequestRuntimeOverlay();
                     break;
                 } else if (kstate == KioskState::STATE_RUNTIME_OVERLAY) {
@@ -11330,6 +11332,35 @@ bool Kiosk_IsPreBootFullscreen(void) {
     }
 #endif
     return sdl.desktop.fullscreen;
+}
+
+// One line describing the video state, for the log: what a "the picture is too small" report needs
+std::string Kiosk_DescribeDisplay(void) {
+    char buf[512];
+#if defined(C_SDL2)
+    int ww = 0, wh = 0, dw = 0, dh = 0;
+    SDL_DisplayMode dm;
+    memset(&dm, 0, sizeof(dm));
+    if (sdl.window != NULL) {
+        SDL_GetWindowSize(sdl.window, &ww, &wh);
+#if defined(C_OPENGL)
+        if (OpenGL_using()) SDL_GL_GetDrawableSize(sdl.window, &dw, &dh);
+#endif
+        SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(sdl.window), &dm);
+    }
+    snprintf(buf, sizeof(buf),
+        "KIOSK display: driver=%s window=%dx%d drawable=%dx%d display=%dx%d fullscreen=%d opengl=%d perfect=%d "
+        "clip=%d,%d %dx%d full.fixed=%d full=%ux%u aspect=%d draw=%ux%u",
+        SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?", ww, wh, dw, dh, dm.w, dm.h,
+        sdl.desktop.fullscreen ? 1 : 0, OpenGL_using() ? 1 : 0, sdl.desktop.isperfect ? 1 : 0,
+        static_cast<int>(sdl.clip.x), static_cast<int>(sdl.clip.y), static_cast<int>(sdl.clip.w),
+        static_cast<int>(sdl.clip.h), sdl.desktop.full.fixed ? 1 : 0,
+        static_cast<unsigned>(sdl.desktop.full.width), static_cast<unsigned>(sdl.desktop.full.height),
+        render.aspect ? 1 : 0, static_cast<unsigned>(sdl.draw.width), static_cast<unsigned>(sdl.draw.height));
+#else
+    snprintf(buf, sizeof(buf), "KIOSK display: not SDL2");
+#endif
+    return std::string(buf);
 }
 
 void Kiosk_ApplyPreBootFullscreen(bool enable) {
