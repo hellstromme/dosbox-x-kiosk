@@ -3757,6 +3757,7 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
     EXPECT_TRUE(BootInjector::UsesWin9xWaiter(win9x_game));
     const size_t copy_pos = bat_win9x.find("COPY /Y B:\\KIOSKWT.EXE C:\\KIOSKWT.EXE >NUL\r\n");
     const size_t win_pos = bat_win9x.find("C:\\WINDOWS\\WIN.COM C:\\KIOSKWT.EXE HL.EXE -console -game cstrike\r\n");
+    EXPECT_NE(std::string::npos, bat_win9x.find("IF EXIST C:\\KIOSKWT.EXE C:\\WINDOWS\\WIN.COM"));
     ASSERT_NE(std::string::npos, copy_pos);
     ASSERT_NE(std::string::npos, win_pos);
     EXPECT_LT(copy_pos, win_pos);
@@ -3780,7 +3781,7 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
     EXPECT_EQ(std::string::npos, bat_bad.find("del"));
 
     // The dispatch floppy carries the waiter only for a returning Win9x launch, and it is a PE image
-    const std::string win_img = KioskHost::GetSessionDispatchImagePath() + ".win9x_test.img";
+    const std::string win_img = KioskTestPerProcessPath("win9x_test.img");
     ASSERT_TRUE(BootInjector::GetInstance().BuildDispatchVolume(win_img, m, win9x_game));
     std::vector<uint8_t> win_img_bytes;
     {
