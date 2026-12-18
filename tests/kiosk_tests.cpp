@@ -11732,7 +11732,9 @@ TEST(KioskCoreTest, UsbCueContainmentChecksUnquotedFileNames) {
     const std::string inside = KioskHost::JoinPath(usb_root, "inside.cue");
     const std::string mixed = KioskHost::JoinPath(usb_root, "mixed.cue");
     const std::string unclosed = KioskHost::JoinPath(usb_root, "unclosed.cue");
-    const std::string nul = KioskHost::JoinPath(usb_root, "nul.cue");
+    // Not "nul.cue": Windows treats NUL.<anything> as the NUL device (Windows Server 2022 and
+    // older), so the file would swallow what the test writes
+    const std::string nul = KioskHost::JoinPath(usb_root, "nulbyte.cue");
     {
         KioskTestOfstream f(climb.c_str(), std::ios::binary | std::ios::trunc);
         f << "FILE ../outside.bin BINARY\r\n  TRACK 01 MODE1/2048\r\n    INDEX 01 00:00:00\r\n";

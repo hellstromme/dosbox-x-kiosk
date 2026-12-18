@@ -97,11 +97,22 @@ jobs:
         if: steps.osfree.outputs.osfree != 'true'
         shell: bash
         run: |
+          # Run every configuration (not stopping at the first failure) and name the one that fails
           top=`pwd`
-          $top/bin/x64/Release/dosbox-x.exe -tests -set waitonerror=false -set logfile=tests.log || (echo Unit test completed: failure && exit 1)
-          $top/bin/x64/"Release SDL2"/dosbox-x.exe -tests -set waitonerror=false -set logfile=tests.log || (echo Unit test completed: failure && exit 1)
-          $top/bin/Win32/Release/dosbox-x.exe -tests -set waitonerror=false -set logfile=tests.log || (echo Unit test completed: failure && exit 1)
-          $top/bin/Win32/"Release SDL2"/dosbox-x.exe -tests -set waitonerror=false -set logfile=tests.log || (echo Unit test completed: failure && exit 1)
+          failed=""
+          for exe in "$top/bin/x64/Release/dosbox-x.exe" "$top/bin/x64/Release SDL2/dosbox-x.exe" "$top/bin/Win32/Release/dosbox-x.exe" "$top/bin/Win32/Release SDL2/dosbox-x.exe"; do
+            echo "::group::Unit test: ${exe#$top/}"
+            rm -f tests.log gtest-result.xml
+            rc=0
+            GTEST_OUTPUT=xml:gtest-result.xml "$exe" -tests -set waitonerror=false -set logfile=tests.log || rc=$?
+            if [ -f tests.log ]; then tail -n 60 tests.log; fi
+            # The Windows GUI exe hides gtest's console output; the XML report names the failed tests
+            if [ -f gtest-result.xml ]; then grep -B3 -A8 "<failure" gtest-result.xml | head -n 150 || true; fi
+            echo "::endgroup::"
+            echo "Unit test ${exe#$top/} exit code: $rc"
+            if [ $rc -ne 0 ]; then failed="$failed ${exe#$top/}"; fi
+          done
+          if [ -n "$failed" ]; then echo "Unit test completed: failure:$failed"; exit 1; fi
       - name: Package Visual Studio x86/x64 builds
         shell: bash
         run: |

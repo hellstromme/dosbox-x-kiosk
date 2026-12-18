@@ -11,7 +11,11 @@ jobs:
     permissions:
       actions: write  # for styfle/cancel-workflow-action to cancel/stop running workflows
       contents: write # for actions/checkout to fetch code and softprops/action-gh-release
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    # [KIOSK] Manual runs only. Homebrew has no bottles for macOS Intel any more (Tier 3), so
+    # "Install libraries" compiles python@3.15, cairo, icu4c, ... from source: it takes 1.5+ hours
+    # and then fails ("brew link" conflicts with the runner's Python.framework, and a pip
+    # bootstrap error building gobject-introspection). The Apple silicon job below covers macOS.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15-intel
     steps:
       - name: Cancel previous runs
