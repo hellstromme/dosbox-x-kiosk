@@ -9,6 +9,7 @@
 #include "machine/archetypes.h"
 #include "machine/config_synthesizer.h"
 #include "machine/kioskext_bin.h"
+#include "machine/kioskwait_bin.h"
 #include "machine/boot_injector.h"
 #include "ingest/signature_matcher.h"
 #include "ingest/image_crawler.h"
@@ -3147,6 +3148,52 @@ TEST(KioskBootInjectorTest, SynthesizeKioskGoBatForDosAndWin9x) {
     EXPECT_NE(std::string::npos, bat_win.find("B:\\KIOSKEXT.COM\r\n"));
 }
 
+TEST(KioskBootInjectorTest, EnsureWin9xWaiterInstallsIdempotentlyAndNeverReplacesOtherFiles) {
+    auto& injector = BootInjector::GetInstance();
+    const std::string hdd = KioskTestPerProcessPath("waiter_hdd.img");
+    auto write_image = [&](const std::vector<DispatchFileEntry>& files) {
+        std::vector<uint8_t> img;
+        if (!injector.BuildFat12ImageInMemory(files, img)) return false;
+        KioskTestOfstream ofs(hdd.c_str(), std::ios::binary | std::ios::trunc);
+        ofs.write(reinterpret_cast<const char*>(img.data()), static_cast<std::streamsize>(img.size()));
+        return true;
+    };
+    DispatchFileEntry autoexec;
+    autoexec.filename_8_3 = "AUTOEXEC.BAT";
+    autoexec.data = {'@', 'E', 'C', 'H', 'O', ' ', 'O', 'F', 'F', '\r', '\n'};
+
+    // A disk without the file gets the kiosk's waiter, and a second call writes nothing
+    ASSERT_TRUE(write_image({autoexec}));
+    ASSERT_TRUE(injector.EnsureWin9xWaiter(hdd));
+    std::string after_first;
+    ASSERT_TRUE(KioskHost::ReadFileToString(hdd, after_first, static_cast<size_t>(64) << 20));
+    ASSERT_TRUE(injector.EnsureWin9xWaiter(hdd));
+    std::string after_second;
+    ASSERT_TRUE(KioskHost::ReadFileToString(hdd, after_second, static_cast<size_t>(64) << 20));
+    EXPECT_TRUE(after_first == after_second);
+
+    std::vector<uint8_t> img_bytes(after_first.begin(), after_first.end());
+    std::vector<uint8_t> waiter_bytes;
+    ASSERT_TRUE(injector.ReadFileFromFat12Image(img_bytes, "KIOSKWT.EXE", waiter_bytes));
+    ASSERT_EQ(KIOSKWAIT_EXE_SIZE, waiter_bytes.size());
+    EXPECT_EQ('M', waiter_bytes[0]);
+    EXPECT_EQ('Z', waiter_bytes[1]);
+
+    // A guest file at that path is never replaced
+    DispatchFileEntry foreign;
+    foreign.filename_8_3 = "KIOSKWT.EXE";
+    foreign.data = {'m', 'i', 'n', 'e'};
+    ASSERT_TRUE(write_image({autoexec, foreign}));
+    std::string before;
+    ASSERT_TRUE(KioskHost::ReadFileToString(hdd, before, static_cast<size_t>(64) << 20));
+    EXPECT_FALSE(injector.EnsureWin9xWaiter(hdd));
+    std::string after;
+    ASSERT_TRUE(KioskHost::ReadFileToString(hdd, after, static_cast<size_t>(64) << 20));
+    EXPECT_TRUE(before == after);
+
+    KioskTestRemove(hdd.c_str());
+}
+
 TEST(KioskBootInjectorTest, Fat12BuilderRejectsNamesThatDoNotFit83) {
     std::vector<DispatchFileEntry> files(1);
     files[0].filename_8_3 = "KIOSKWAIT.EXE"; // 9-character base: would be truncated to KIOSKWAI
@@ -3752,15 +3799,14 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
     win9x_game.return_on_exit = true;
 
     std::string bat_win9x = BootInjector::GetInstance().SynthesizeKioskGoBat(m, win9x_game);
-    // A returning Win9x launch copies the waiter to C: (Windows cannot read B:) and starts the
-    // program through it; the waiter shuts Windows down when the program exits
+    // A returning Win9x launch starts the program through the waiter the host installed on C:
+    // (Windows cannot read B:); the waiter shuts Windows down when the program exits. The batch
+    // never copies or deletes anything on the guest disk.
     EXPECT_TRUE(BootInjector::UsesWin9xWaiter(win9x_game));
-    const size_t copy_pos = bat_win9x.find("COPY /Y B:\\KIOSKWT.EXE C:\\KIOSKWT.EXE >NUL\r\n");
-    const size_t win_pos = bat_win9x.find("C:\\WINDOWS\\WIN.COM C:\\KIOSKWT.EXE HL.EXE -console -game cstrike\r\n");
-    EXPECT_NE(std::string::npos, bat_win9x.find("IF EXIST C:\\KIOSKWT.EXE C:\\WINDOWS\\WIN.COM"));
-    ASSERT_NE(std::string::npos, copy_pos);
+    const size_t win_pos = bat_win9x.find("IF EXIST C:\\KIOSKWT.EXE C:\\WINDOWS\\WIN.COM C:\\KIOSKWT.EXE HL.EXE -console -game cstrike\r\n");
     ASSERT_NE(std::string::npos, win_pos);
-    EXPECT_LT(copy_pos, win_pos);
+    EXPECT_EQ(std::string::npos, bat_win9x.find("COPY"));
+    EXPECT_EQ(std::string::npos, bat_win9x.find("DEL"));
     EXPECT_NE(std::string::npos, bat_win9x.find("C:\r\nCD \"\\Program Files\\Valve\\Half-Life\"\r\n"));
     EXPECT_NE(std::string::npos, bat_win9x.find("B:\\KIOSKEXT.COM\r\n"));
     EXPECT_EQ(std::string::npos, bat_win9x.find("KIOSKWIN"));
@@ -3780,7 +3826,7 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
     EXPECT_EQ(std::string::npos, bat_bad.find("KIOSKWT"));
     EXPECT_EQ(std::string::npos, bat_bad.find("del"));
 
-    // The dispatch floppy carries the waiter only for a returning Win9x launch, and it is a PE image
+    // The dispatch floppy never carries the waiter: Windows cannot read it
     const std::string win_img = KioskTestPerProcessPath("win9x_test.img");
     ASSERT_TRUE(BootInjector::GetInstance().BuildDispatchVolume(win_img, m, win9x_game));
     std::vector<uint8_t> win_img_bytes;
@@ -3790,18 +3836,6 @@ TEST(KioskBootInjectorTest, WindowsLaunchMechanismsSynthesis) {
         win_img_bytes.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     }
     std::vector<uint8_t> waiter_bytes;
-    ASSERT_TRUE(BootInjector::GetInstance().ReadFileFromFat12Image(win_img_bytes, "KIOSKWT.EXE", waiter_bytes));
-    ASSERT_GT(waiter_bytes.size(), 64u);
-    EXPECT_EQ('M', waiter_bytes[0]);
-    EXPECT_EQ('Z', waiter_bytes[1]);
-    KioskTestRemove(win_img.c_str());
-
-    ASSERT_TRUE(BootInjector::GetInstance().BuildDispatchVolume(win_img, m, win9x_stay));
-    {
-        KioskTestIfstream ifs(win_img.c_str(), std::ios::binary);
-        ASSERT_TRUE(ifs.is_open());
-        win_img_bytes.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-    }
     EXPECT_FALSE(BootInjector::GetInstance().ReadFileFromFat12Image(win_img_bytes, "KIOSKWT.EXE", waiter_bytes));
     KioskTestRemove(win_img.c_str());
 

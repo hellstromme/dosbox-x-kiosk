@@ -338,6 +338,49 @@ bool BootInjector::EnsureOneTimeAutoexecHook(const std::string& hdd_or_autoexec_
     return true;
 }
 
+bool BootInjector::EnsureWin9xWaiter(const std::string& hdd_path) const {
+    if (hdd_path.empty()) return false;
+    const std::vector<uint8_t> waiter(KIOSKWAIT_EXE_BYTES, KIOSKWAIT_EXE_BYTES + KIOSKWAIT_EXE_SIZE);
+
+    KioskFatVolume volume;
+    std::string err;
+    const std::string upper_ext = hdd_path.size() >= 4 ? ToUpperAscii(hdd_path.substr(hdd_path.size() - 4)) : "";
+    const bool writable = upper_ext != ".VHD"; // The kiosk FAT writer never modifies VHD containers
+    if (!volume.OpenImageFile(hdd_path, writable, &err)) {
+        LOG_MSG("KIOSK: Win9x waiter skipped: %s", err.c_str());
+        return false;
+    }
+
+    FatDirEntry existing;
+    if (volume.FindPath("\\KIOSKWT.EXE", existing)) {
+        // Never replace a file the kiosk did not write: only an identical copy is ours
+        std::vector<uint8_t> bytes;
+        if (!existing.is_directory && existing.file_size == waiter.size() &&
+            volume.ReadFile(existing, bytes, waiter.size() + 1) && bytes == waiter) {
+            return true; // Idempotent: zero writes when the waiter is already installed
+        }
+        LOG_MSG("KIOSK: Win9x waiter refused: C:\\KIOSKWT.EXE exists and is not the kiosk's waiter");
+        return false;
+    }
+    if (!writable) {
+        LOG_MSG("KIOSK: Win9x waiter missing on VHD image %s; VHDs cannot be modified by the kiosk",
+                hdd_path.c_str());
+        return false;
+    }
+    // Staged and committed through the journaled FAT layer: the image is either updated in full
+    // or left untouched, and an interrupted write is rolled back before the next launch
+    if (!volume.WriteFileReplacing(KioskFatVolume::kRootDir, "KIOSKWT.EXE", waiter, err)) {
+        volume.DiscardChanges();
+        LOG_MSG("KIOSK: Win9x waiter failed: %s", err.c_str());
+        return false;
+    }
+    if (!volume.Commit(&err)) {
+        LOG_MSG("KIOSK: Win9x waiter failed: %s", err.c_str());
+        return false;
+    }
+    return true;
+}
+
 namespace {
 
 // A catalog item's launch fields after validation: drive, directory, executable and arguments.
@@ -423,18 +466,15 @@ std::string BootInjector::SynthesizeKioskGoBat(
     if (UsesWin9xWaiter(item)) {
         // Windows cannot read the B: dispatch floppy, so DOS copies the waiter to C: first. The
         // waiter starts the program, waits for it and shuts Windows down (APM power-off).
-        // A failed copy (for example a full disk) leaves no waiter, so the IF skips Windows and
-        // the batch falls through to KIOSKEXT.COM instead of starting Windows without the title.
-        // The stale copy is removed first so that a leftover file cannot mask a failed copy.
-        ss << "DEL C:\\KIOSKWT.EXE >NUL\r\n"
-           << "COPY /Y B:\\KIOSKWT.EXE C:\\KIOSKWT.EXE >NUL\r\n"
-           << "IF EXIST C:\\KIOSKWT.EXE C:\\WINDOWS\\WIN.COM C:\\KIOSKWT.EXE " << launch.exe;
+        // The waiter is installed on C: by the host (EnsureWin9xWaiter) through the journaled FAT
+        // layer; Windows cannot read the B: floppy. If it is missing anyway, skip Windows and fall
+        // through to KIOSKEXT.COM instead of starting Windows without the title.
+        ss << "IF EXIST C:\\KIOSKWT.EXE C:\\WINDOWS\\WIN.COM C:\\KIOSKWT.EXE " << launch.exe;
         if (!launch.arguments.empty()) {
             ss << " " << launch.arguments;
         }
         ss << "\r\n"
-           << "DEL C:\\KIOSKWT.EXE\r\n"   // Normally unreached: the APM power-off ends the session first
-           << "B:\\KIOSKEXT.COM\r\n";
+           << "B:\\KIOSKEXT.COM\r\n"; // Normally unreached: the APM power-off ends the session first
         return ss.str();
     }
 
@@ -611,13 +651,6 @@ bool BootInjector::BuildDispatchVolume(
     std::vector<DispatchFileEntry> entries;
     entries.push_back(bat_entry);
     entries.push_back(com_entry);
-
-    if (UsesWin9xWaiter(item)) {
-        DispatchFileEntry wait_entry;
-        wait_entry.filename_8_3 = "KIOSKWT.EXE";
-        wait_entry.data.assign(KIOSKWAIT_EXE_BYTES, KIOSKWAIT_EXE_BYTES + KIOSKWAIT_EXE_SIZE);
-        entries.push_back(wait_entry);
-    }
 
     std::vector<uint8_t> image_bytes;
     if (!BuildFat12ImageInMemory(entries, image_bytes)) {

@@ -35,8 +35,12 @@ public:
         const CatalogItemRecord& item
     ) const;
 
-    // True for a returning Win9x launch: KIOSKGO.BAT copies B:\KIOSKWT.EXE to C: and starts the
-    // program through it, so Windows shuts down (APM) when the program's process exits.
+    // Installs the waiter as C:\KIOSKWT.EXE through the journaled FAT layer (zero writes when an
+    // identical copy exists; refuses to replace any other file at that path).
+    bool EnsureWin9xWaiter(const std::string& hdd_path) const;
+
+    // True for a returning Win9x launch: KIOSKGO.BAT starts the program through C:\KIOSKWT.EXE, so
+    // Windows shuts down (APM) when the program's process exits.
     static bool UsesWin9xWaiter(const CatalogItemRecord& item);
 
     // Builds a complete 1.44MB (1,474,560-byte) FAT12 floppy image in memory

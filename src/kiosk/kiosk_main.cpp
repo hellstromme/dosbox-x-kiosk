@@ -967,6 +967,14 @@ bool KioskManager::SynthesizeAndPrepareLaunch(std::string& out_synthesized_conf)
                     machine.primary_hdd_path.c_str());
             TryTransition(KioskState::STATE_SHELL_INTERACTIVE);
             return false;
+        } else if (item_ptr != nullptr && BootInjector::UsesWin9xWaiter(*item_ptr) &&
+                   !m_ctx.boot_injector.EnsureWin9xWaiter(machine.primary_hdd_path)) {
+            // Without the waiter Windows would stay on its desktop after the title exits
+            LOG_MSG("KIOSK: SynthesizeAndPrepareLaunch failed: Unable to install the Win9x waiter on '%s'.",
+                    machine.primary_hdd_path.c_str());
+            KioskNotices::PostNow("Could not prepare this disk to return to the menu when the game exits.", 5.0f);
+            TryTransition(KioskState::STATE_SHELL_INTERACTIVE);
+            return false;
         } else {
             std::string dispatch_path = KioskHost::GetSessionDispatchImagePath();
             for (const auto& b : caddy) {
