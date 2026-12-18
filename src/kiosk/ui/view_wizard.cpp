@@ -15,6 +15,7 @@
 #include "../machine/config_synthesizer.h"
 #include "../ingest/usb_bridge.h"
 #include "../fs/fat_volume.h"
+#include "../fs/win9x_precopy.h"
 #include "logging.h"
 #include "imgui.h"
 
@@ -99,6 +100,7 @@ void ViewWizard::Reset() {
     m_create_blank_hdd_file = true;
     m_installer_floppy_media_id.clear();
     m_installer_cd_media_id.clear();
+    m_precopy_key.clear();
     m_last_error.clear();
 
     std::snprintf(m_name_buf, sizeof(m_name_buf), "%s", m_draft.display_name.c_str());
@@ -404,6 +406,7 @@ std::string ViewWizard::GenerateMachineUuid(const std::string& seed) {
 }
 
 bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_error) {
+    m_create_warning.clear();
     if (m_draft.display_name.empty()) {
         out_error = "Machine display name cannot be empty.";
         m_last_error = out_error;
@@ -455,6 +458,33 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
 
     m_draft.id = GenerateMachineUuid(m_draft.display_name);
     bool created_new_hdd_file = false;
+    bool precopy_prepared = false;
+
+    // WIN9X_CAB_PRECOPY: Setup runs from C:\\WIN9X on a disk prepared here, so the install never asks
+    // for the CD. It needs the CD image (the source of the files) and a new blank disk.
+    std::string precopy_iso_path;
+    int hdd_size_mb = m_hdd_size_mb;
+    if (m_draft.boot_mode == BootMode::REAL_HDD_BOOT && m_create_blank_hdd_file && !m_draft.os_id.empty() &&
+        !m_installer_cd_media_id.empty()) {
+        OSDistributionRecord strategy_os;
+        MediaPoolRecord cd_media;
+        if (db.GetOSDistribution(m_draft.os_id, strategy_os) && db.GetMedia(m_installer_cd_media_id, cd_media) &&
+            KioskChooseInstallPath(strategy_os.install_strategy, true) == KioskInstallPath::WIN9X_PRECOPY) {
+            std::string why_not;
+            if (!KioskProbeWin9xPrecopy(cd_media.file_path, why_not)) {
+                // Not every CD can be pre-copied: boot its installer as any other OS CD
+                LOG_MSG("KIOSK Wizard: Windows pre-copy install not possible (%s); booting the installer instead",
+                        why_not.c_str());
+                m_create_warning = "Windows setup files cannot be pre-copied from this CD; it will boot the installer instead.";
+            } else {
+                precopy_iso_path = cd_media.file_path;
+            }
+            if (!precopy_iso_path.empty()) {
+            // The disk is FAT16 (the CD's DOS boot sector cannot boot FAT32): at most 2 GB
+            if (hdd_size_mb > kWin9xPrecopyMaxDiskMb) hdd_size_mb = kWin9xPrecopyMaxDiskMb;
+            }
+        }
+    }
 
     if (m_draft.boot_mode == BootMode::REAL_HDD_BOOT) {
         // The synthesizer skips a primary HDD it cannot quote into MOUNT/IMGMOUNT: the machine would
@@ -478,13 +508,13 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
                         m_draft.id = GenerateMachineUuid(m_draft.display_name);
                     }
                     m_draft.primary_hdd_path = GenerateDefaultHddPath(m_draft.display_name, m_draft.id);
-                    st = CreateBlankHddImageEx(m_draft.primary_hdd_path, m_hdd_size_mb, created_chs);
+                    st = CreateBlankHddImageEx(m_draft.primary_hdd_path, hdd_size_mb, created_chs);
                     if (st != HddCreateStatus::ALREADY_EXISTS) {
                         break;
                     }
                 }
             } else {
-                st = CreateBlankHddImageEx(m_draft.primary_hdd_path, m_hdd_size_mb, created_chs);
+                st = CreateBlankHddImageEx(m_draft.primary_hdd_path, hdd_size_mb, created_chs);
             }
 
             if (st == HddCreateStatus::ALREADY_EXISTS) {
@@ -500,6 +530,44 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
             m_draft.primary_hdd_chs = created_chs;
             m_draft.os_installed = false;
             created_new_hdd_file = true;
+            if (!precopy_iso_path.empty()) {
+                const KioskPrecopyResult prep = KioskPrepareWin9xDisk(precopy_iso_path, m_draft.primary_hdd_path);
+                if (prep.ok) {
+                    // The disk now boots DOS and starts Setup: boot C:, not the installer media
+                    m_draft.os_installed = true;
+                    precopy_prepared = true;
+                    LOG_MSG("KIOSK Wizard: Windows setup files copied from %s (%u files, %llu bytes)",
+                            prep.source_folder.c_str(), static_cast<unsigned>(prep.files_copied),
+                            static_cast<unsigned long long>(prep.bytes_copied));
+                } else {
+                    // E.g. the setup files do not fit the chosen size: keep what the machine did before
+                    // this strategy existed, a blank disk of the requested size and the installer boot
+                    LOG_MSG("KIOSK Wizard: Windows pre-copy failed (%s); creating a blank disk for the installer boot",
+                            prep.error.c_str());
+                    // Short: the toast is one line (the reason is in the log)
+                    m_create_warning = "Windows pre-copy failed; it will boot the installer instead.";
+                    KioskHost::RemoveFile(m_draft.primary_hdd_path);
+                    std::FILE* leftover = KioskHost::OpenFile(m_draft.primary_hdd_path, "rb");
+                    if (leftover) {
+                        std::fclose(leftover);
+                        created_new_hdd_file = false;
+                        if (auto_generated_path) m_draft.primary_hdd_path.clear();
+                        out_error = "Could not remove the disk image after the pre-copy failed: " + prep.error;
+                        m_last_error = out_error;
+                        return false;
+                    }
+                    std::string blank_chs;
+                    if (CreateBlankHddImageEx(m_draft.primary_hdd_path, m_hdd_size_mb, blank_chs) != HddCreateStatus::OK) {
+                        created_new_hdd_file = false;
+                        if (auto_generated_path) m_draft.primary_hdd_path.clear();
+                        out_error = "Could not create a blank disk after the pre-copy failed: " + prep.error;
+                        m_last_error = out_error;
+                        return false;
+                    }
+                    m_draft.primary_hdd_chs = blank_chs;
+                    m_draft.os_installed = false;
+                }
+            }
         } else {
             // Importing an existing HDD image: require existing file & validated optional CHS override
             if (m_draft.primary_hdd_path.empty()) {
@@ -527,7 +595,8 @@ bool ViewWizard::CommitMachine(std::string& out_machine_id, std::string& out_err
 
     // Build installer bindings list and persist machine + bindings atomically in a single SQLite transaction
     std::vector<CaddyBindingRecord> requested_bindings;
-    if (!m_installer_floppy_media_id.empty()) {
+    // A prepared disk starts Setup from C:: an inserted installer floppy would take over its restarts
+    if (!m_installer_floppy_media_id.empty() && !precopy_prepared) {
         CaddyBindingRecord b;
         b.machine_id = m_draft.id;
         b.media_id = m_installer_floppy_media_id;
@@ -899,8 +968,12 @@ void ViewWizard::RenderStep4ReviewCreate() {
             const std::string target_desc = m_draft.primary_hdd_path.empty()
                                                 ? "(Auto-generated in Kiosk machines folder)"
                                                 : m_draft.primary_hdd_path;
-            ImGui::Text("HDD Image:  [NEW %d MB Blank] %s (CHS: %s)",
-                        m_hdd_size_mb, target_desc.c_str(), m_draft.primary_hdd_chs.c_str());
+            const bool capped = UsesWin9xPrecopyInstall() && m_hdd_size_mb > kWin9xPrecopyMaxDiskMb;
+            const int shown_mb = capped ? kWin9xPrecopyMaxDiskMb : m_hdd_size_mb;
+            ImGui::Text("HDD Image:  [NEW %d MB Blank] %s (CHS: %s)%s",
+                        shown_mb, target_desc.c_str(),
+                        capped ? ComputeHddChsGeometry(shown_mb).c_str() : m_draft.primary_hdd_chs.c_str(),
+                        capped ? " - limited to FAT16 size" : "");
         } else {
             ImGui::Text("HDD Image:  [Existing] %s (CHS: %s)",
                         m_draft.primary_hdd_path.c_str(),
@@ -919,6 +992,27 @@ void ViewWizard::RenderStep4ReviewCreate() {
     }
 }
 
+bool ViewWizard::UsesWin9xPrecopyInstall() const {
+    // The review step asks every frame: read the catalog only when the OS or the CD changes
+    const bool real_hdd = m_draft.boot_mode == BootMode::REAL_HDD_BOOT;
+    const std::string key = m_draft.os_id + "|" + m_installer_cd_media_id + (m_create_blank_hdd_file ? "|b" : "|e") +
+                            (real_hdd ? "|r" : "|d");
+    if (key != m_precopy_key) {
+        m_precopy_key = key;
+        m_precopy_install = false;
+        KioskDatabase& db = KioskUI::Core().db;
+        OSDistributionRecord os;
+        if (real_hdd && m_create_blank_hdd_file && !m_draft.os_id.empty() && !m_installer_cd_media_id.empty() && db.IsOpen() &&
+            db.GetOSDistribution(m_draft.os_id, os)) {
+            MediaPoolRecord cd;
+            std::string why_not;
+            m_precopy_install = KioskChooseInstallPath(os.install_strategy, true) == KioskInstallPath::WIN9X_PRECOPY &&
+                                db.GetMedia(m_installer_cd_media_id, cd) && KioskProbeWin9xPrecopy(cd.file_path, why_not);
+        }
+    }
+    return m_precopy_install;
+}
+
 std::string ViewWizard::BuildConfigPreview() const {
     MachineRecord preview_draft = m_draft;
     if (preview_draft.boot_mode == BootMode::REAL_HDD_BOOT && m_create_blank_hdd_file && preview_draft.primary_hdd_path.empty()) {
@@ -926,7 +1020,11 @@ std::string ViewWizard::BuildConfigPreview() const {
     }
     if (preview_draft.boot_mode == BootMode::REAL_HDD_BOOT) {
         // As CommitMachine records it: an existing image is taken as installed, a new blank one is not
-        preview_draft.os_installed = !m_create_blank_hdd_file;
+        // (a disk prepared for the Windows 9x pre-copy install boots its own DOS: it holds an OS)
+        preview_draft.os_installed = !m_create_blank_hdd_file || UsesWin9xPrecopyInstall();
+        if (m_create_blank_hdd_file && UsesWin9xPrecopyInstall() && m_hdd_size_mb > kWin9xPrecopyMaxDiskMb) {
+            preview_draft.primary_hdd_chs = ComputeHddChsGeometry(kWin9xPrecopyMaxDiskMb); // As created
+        }
     }
     // The installer media the machine is created with (CommitMachine binds them to A: and D:)
     std::vector<CaddyBindingRecord> caddy;
@@ -947,7 +1045,7 @@ std::string ViewWizard::BuildConfigPreview() const {
             return;
         }
     };
-    add_binding(m_installer_floppy_media_id, "A");
+    if (!UsesWin9xPrecopyInstall()) add_binding(m_installer_floppy_media_id, "A"); // As CommitMachine binds
     add_binding(m_installer_cd_media_id, "D");
     // What BuildAutoexecInputs reads: the bindings' media, the USB mounts and the "auto-mount the
     // USB DOCUMENTS folder as E:" setting (the shell's cached config, reloaded when Settings saves)
@@ -1009,7 +1107,10 @@ void ViewWizard::Render() {
         if (ImGui::Button("Create Machine", ImVec2(155.0f, 34.0f))) {
             std::string new_id, err;
             if (CommitMachine(new_id, err)) {
-                KioskUI::GetInstance().ShowToast("Created machine '" + m_draft.display_name + "'");
+                KioskUI::GetInstance().ShowToast(
+                    m_create_warning.empty() ? "Created machine '" + m_draft.display_name + "'"
+                                             : m_create_warning + " (machine '" + m_draft.display_name + "' created)",
+                    m_create_warning.empty() ? 3.0f : 8.0f); // The notice first: a long name is what gets clipped
                 Reset();
                 KioskUI::GetInstance().SetActiveTab(KioskHubTab::MACHINES);
             }
@@ -1022,8 +1123,16 @@ void ViewWizard::Render() {
         if (ImGui::Button("Create & Boot Now", ImVec2(170.0f, 34.0f))) {
             std::string new_id, err;
             if (CommitMachine(new_id, err)) {
-                Reset();
-                KioskUI::Manager().RequestLaunchMachine(new_id);
+                if (!m_create_warning.empty()) {
+                    // Launching now would leave the shell before the notice is drawn: keep the shell,
+                    // show the notice and let the operator boot the machine from the list
+                    KioskUI::GetInstance().ShowToast(m_create_warning + " Boot it from Machines.", 8.0f);
+                    Reset();
+                    KioskUI::GetInstance().SetActiveTab(KioskHubTab::MACHINES);
+                } else {
+                    Reset();
+                    KioskUI::Manager().RequestLaunchMachine(new_id);
+                }
             }
         }
         ImGui::EndDisabled();
