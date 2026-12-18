@@ -3,7 +3,7 @@
 A step-by-step guide to turning an Intel x86_64 PC or laptop into a dedicated DOSBox-X Kiosk appliance: you press the power button and the kiosk appears, with no desktop underneath.
 
 > [!WARNING]
-> **Untested on real hardware.** The appliance image has been built and boot-tested in QEMU (UEFI) only. Booting on a physical PC is still an open item in the [Phase 9 hardening plan](Phase9_Hardening_Plan.md) (9.5). Every step marked **(untested on hardware)** below is derived from the image's design and the QEMU tests, not from a real machine. Expect to hit problems, and use a spare PC and a spare drive.
+> **Lightly tested on real hardware.** The appliance image has been built and boot-tested in QEMU (UEFI), and booted once on a Lenovo U330 laptop (findings in section 6). Further hardware testing is still an open item in the [Phase 9 hardening plan](Phase9_Hardening_Plan.md) (9.5). Every step marked **(untested on hardware)** below is derived from the image's design and the QEMU tests, not from a real machine. Expect to hit problems, and use a spare PC and a spare drive.
 
 > [!CAUTION]
 > Flashing the image **erases the whole target drive**. Double-check the device before you write to it.
@@ -87,6 +87,12 @@ It is a raw disk image with a GPT partition table and three partitions:
 | `KIOSK_ESP` | 256 MB | FAT32 EFI System Partition: GRUB, kernel, small initramfs |
 | `KIOSK_ROOT` | 1.5 GB | Read-only SquashFS root |
 | `KIOSK_DATA` | 1 GB (grows) | ext4: your catalog, games, disk images, logs |
+
+**After you change or update the kiosk's source** (a `git pull`, a different branch), a plain `make` does not notice: the kiosk package is built from your local checkout and Buildroot treats it as up to date, so the old binary ends up in the new image. Force it, from the `buildroot` folder (the `O=` is needed because the build is out of tree):
+
+```bash
+make O=$HOME/br-out dosbox-x-kiosk-rebuild all BR2_JLEVEL=4
+```
 
 If the build is killed part-way (usually out of memory), lower `BR2_JLEVEL` and run the same `make` again: it carries on from where it stopped.
 
@@ -181,6 +187,15 @@ Enter the firmware setup at power-on (usually `F2`, `Del`, `F1` or `F10`, depend
 
 The kiosk uses the screen's native resolution (`fullresolution = desktop`) and the `crt-aperture` shader.
 
+**What the first real-hardware boot (a Lenovo U330 laptop) showed:**
+- **Fullscreen cannot be left.** The hub's **Fullscreen / Windowed** button and `F11` / `Alt+Enter` used to switch the panel to a small, unusable video mode with no way back. On the appliance the kiosk always owns the display, so the button is gone and those keys do nothing. If you boot an older image, avoid them (a reboot is the only way back).
+- **`F12+D` does nothing in the hub.** It opens the disk overlay of a *running game*, and the hub footer now says "In a game". The hub keys are the arrows, `Enter`, `Q`/`E`, `M` and `C`. On a laptop the function row often needs `Fn` (or Fn Lock) before `F11` / `F12` reach the kiosk, so `Fn+F12` then `D` may be needed in a game. **Settings > Runtime Overlay Hotkey** can pick a key that needs no `Fn` (`Ctrl+<letter>`).
+- **USB sticks** are mounted at `/run/media/kiosk/<label>` and the toast appears once the mount works. There is no file manager: in the hub use **Games > Import from USB** (shown when the stick holds a GOG or Steam archive), or **Import GOG / Steam > Browse...**, whose **Locations** list shows the stick.
+- **Small picture.** The appliance's base configuration was only read when a game launched, so the hub started in DOSBox-X's default windowed mode (a small video mode under KMSDRM), and `output = openglpp` scales by whole numbers only. The kiosk now reads `kiosk_base.conf` at start-up, forces fullscreen at the panel's own mode, and defaults to `output = openglnb` (fills the screen at the right shape). **Settings > Display** changes the scaling (fill / whole-number / smoothed), the look (CRT, sharp, none) and the picture shape (4:3 or square pixels). It edits `/var/lib/dosbox-kiosk/config/kiosk_base.conf`, which is seeded once, so an existing install keeps its old `output` until you change it there.
+- **No sound.** Three suspects, all addressed: HDA codecs start muted (nothing unmuted them), `/etc/asound.conf` used `hw:0,0` although a laptop's HDMI audio often takes card 0, and the kernel's sound drivers were only the architecture default. `kiosk-audio-init.sh` now picks the first non-HDMI card, unmutes every card's outputs, and logs to `/run/kiosk-audio.log`; the kernel fragment lists the HDA drivers explicitly. If a game is still silent, send that log.
+- **USB stick location.** Browse... now lists each stick by name (`USB: <label>`) under Locations.
+- Still untested: the touchpad, suspend behaviour, and the sound fix above (needs a rebuilt image).
+
 ---
 
 ## 7. Add games and software
@@ -229,9 +244,9 @@ A USB SSD or hard disk with a **fixed**-disk flag is not picked up as removable 
 | PC does not list the drive as a boot option | Secure Boot is on, or the PC is in Legacy/CSM mode. Set UEFI-only with Secure Boot **off** (step 5). Confirm the image was written to the whole drive and not to a partition. |
 | "No bootable device", or it falls back to another OS | Wrong boot order. Use the one-time boot menu. Re-flash if the drive was written through a partition or the write was interrupted, and use the verify step. |
 | Black screen for a long time, then nothing | The boot is quiet (`quiet loglevel=0`). Wait about 30 seconds first. With a non-Intel GPU the kernel may have no driver for it. Try an Intel-graphics PC, or a PC whose firmware offers a framebuffer. |
-| Kiosk starts then restarts in a loop | Open the second console with `Ctrl+Alt+F2` (a shell is provided on `tty2`) and read `/var/lib/dosbox-kiosk/logs/current`. If OpenGL fails to start, the GPU is the likely cause. |
+| Kiosk starts then restarts in a loop | Read `/var/lib/dosbox-kiosk/logs/current`: **Settings > Save Logs to USB Stick** copies it to a stick. (The `Ctrl+Alt+F2` console on `tty2` did not respond on the first real-hardware boot: SDL owns the keyboard.) If OpenGL fails to start, the GPU is the likely cause. |
 | No keyboard or mouse in the hub | Try a different USB port, avoid hubs, and turn off *Fast Boot* in the firmware. |
-| No sound | Unmute with `amixer` from the `Ctrl+Alt+F2` console and check that ALSA sees a card (`aplay -l`). |
+| No sound | **Settings > Save Logs to USB Stick** includes `kiosk-audio.log` (which card was chosen and the card list). |
 | Toast: *"Data partition unavailable (...); nothing will be saved"* | The data partition could not be mounted. The kiosk is running from memory: everything you add is lost at power-off. Re-flash, or check the drive for errors. |
 | Toast: *"Data partition repaired after damage; some files may be lost"* | A power cut left damage the automatic check had to repair. Anything unsalvageable is in `lost+found`. |
 | Toast: *"Library restored from the last backup; recent changes may be lost."* | The catalog was damaged and has been replaced by `catalog.db.bak`. |

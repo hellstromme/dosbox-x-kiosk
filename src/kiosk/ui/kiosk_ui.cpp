@@ -17,6 +17,8 @@
 #include "../kiosk_db.h"
 #include "../kiosk_frontend.h"
 #include "../kiosk_host.h"
+#include "../machine/config_synthesizer.h"
+#include "../ingest/usb_bridge.h"
 #include "logging.h"
 #include "imgui.h"
 #include "imgui_internal.h" // ImGui::FindWindowByName: has the toast window been measured?
@@ -977,12 +979,16 @@ void KioskUI::RenderSettingsTab() {
 
     ImGui::Checkbox("Auto-mount removable USB DOCUMENTS folder as Drive E:", &m_settings_draft.auto_mount_usb_docs);
 
+    RenderDisplaySettings();
+    RenderDiagnosticsSettings();
+
     ImGui::Spacing();
     static const KioskHostProfile host_profile = KioskHost::DetectHostProfile();
     static const std::string cached_data_root = KioskHost::GetDataRootDir();
     ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
     ImGui::Text("Host Profile: %s", KioskHost::GetHostProfileDisplayName(host_profile));
     ImGui::Text("Data Root:    %s", cached_data_root.c_str());
+    ImGui::Text("Build:        %s %s", __DATE__, __TIME__); // Tells a stale image from a current one
     ImGui::PopStyleColor();
 
     ImGui::Spacing();
@@ -1003,6 +1009,173 @@ void KioskUI::RenderSettingsTab() {
         ImGui::TextUnformatted("Unsaved changes");
         ImGui::PopStyleColor();
     }
+}
+
+// Settings > Display: scaling, shader and aspect, kept in the kiosk base configuration file
+// (-kiosk-conf), which is read when the kiosk starts and again for every game. Shown only when
+// there is such a file.
+void KioskUI::RenderDisplaySettings() {
+    static const char* const kScalingLabels[3] = {
+        "Fill the screen (keeps the picture's shape)", "Whole-number scaling only (sharpest, can be small)",
+        "Fill the screen, smoothed"};
+    static const char* const kScalingValues[3] = {"openglnb", "openglpp", "opengl"};
+    static const char* const kShaderLabels[3] = {"CRT scanlines", "Sharp pixels", "None"};
+    static const char* const kShaderValues[3] = {"crt-aperture.glsl", "sharp", "none"};
+    static const char* const kAspectLabels[2] = {"Correct to 4:3 (as on a CRT)", "Square pixels (wider picture)"};
+    static const char* const kAspectValues[2] = {"true", "false"};
+
+    // The file the kiosk reads: -kiosk-conf, else the data folder's own. Without either the
+    // section stays hidden (nowhere to save to).
+    std::string conf_path = GetManager().GetBaseConfPath();
+    if (conf_path.empty()) conf_path = KioskHost::GetDefaultBaseConfPath();
+    if (conf_path.empty()) return;
+
+    // Cached: loaded again only when the file's path changes or the user applies
+    static std::string loaded_path;
+    static bool conf_readable = false;
+    static int scaling_idx = 0, shader_idx = 0, aspect_idx = 0;
+    if (loaded_path != conf_path) {
+        loaded_path = conf_path;
+        conf_readable = false;
+        std::string text;
+        if (std::FILE* f = KioskHost::OpenFile(conf_path, "r")) {
+            char buf[4096];
+            size_t n = 0;
+            while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+            std::fclose(f);
+            conf_readable = true;
+        }
+        if (!conf_readable) text = ConfigSynthesizer::GetInstance().GetDefaultBaseConfig(); // Created on Apply
+        const std::string out = ConfigSynthesizer::GetConfValue(text, "sdl", "output");
+        const std::string shader = ConfigSynthesizer::GetConfValue(text, "render", "glshader");
+        const std::string aspect = ConfigSynthesizer::GetConfValue(text, "render", "aspect");
+        scaling_idx = shader_idx = aspect_idx = 0;
+        for (int i = 0; i < 3; ++i) if (out == kScalingValues[i]) scaling_idx = i;
+        for (int i = 0; i < 3; ++i) if (shader == kShaderValues[i]) shader_idx = i;
+        if (aspect == "false") aspect_idx = 1;
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Display");
+    ImGui::Combo("Scaling##DispScaling", &scaling_idx, kScalingLabels, 3);
+    ImGui::Combo("Look##DispShader", &shader_idx, kShaderLabels, 3);
+    ImGui::Combo("Picture shape##DispAspect", &aspect_idx, kAspectLabels, 2);
+    if (ImGui::Button("Apply Display Settings", ImVec2(230.0f, 32.0f))) {
+        std::string text;
+        if (std::FILE* f = KioskHost::OpenFile(conf_path, "r")) {
+            char buf[4096];
+            size_t n = 0;
+            while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+            std::fclose(f);
+        }
+        if (text.empty()) text = ConfigSynthesizer::GetInstance().GetDefaultBaseConfig(); // No file yet
+        text = ConfigSynthesizer::SetConfValue(text, "sdl", "output", kScalingValues[scaling_idx]);
+        text = ConfigSynthesizer::SetConfValue(text, "render", "glshader", kShaderValues[shader_idx]);
+        text = ConfigSynthesizer::SetConfValue(text, "render", "aspect", kAspectValues[aspect_idx]);
+        const std::string tmp_path = conf_path + ".tmp";
+        std::FILE* out = KioskHost::OpenFile(tmp_path, "w");
+        bool saved = false;
+        if (out != nullptr) {
+            const bool wrote = std::fwrite(text.data(), 1, text.size(), out) == text.size();
+            const bool closed = (std::fclose(out) == 0);
+            saved = wrote && closed && KioskHost::MoveFileReplacing(tmp_path, conf_path);
+            if (!saved) KioskHost::RemoveFile(tmp_path);
+        }
+        if (saved) conf_readable = true;
+        ShowToast(saved ? "Display settings saved. Scaling applies after " + std::string(ExitWording().action) +
+                              "; the rest from the next game."
+                        : "Could not save the display settings (is the data partition read-only?).",
+                  5.0f);
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
+    ImGui::TextWrapped("%s %s. Whole-number scaling keeps every pixel square but leaves borders on "
+                       "screens that are not a multiple of the game's size.",
+                       conf_readable ? "Saved in" : "No file yet; Apply creates", conf_path.c_str());
+    ImGui::PopStyleColor();
+}
+
+namespace {
+// Copies a host file to dest; false when it cannot be read or written (a missing source is not an error worth a toast)
+bool CopyHostFile(const std::string& from, const std::string& to) {
+    std::FILE* in = KioskHost::OpenFile(from, "rb");
+    if (in == nullptr) return false;
+    std::FILE* out = KioskHost::OpenFile(to, "wb");
+    if (out == nullptr) { std::fclose(in); return false; }
+    char buf[8192];
+    size_t n = 0;
+    bool ok = true;
+    while ((n = std::fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (std::fwrite(buf, 1, n, out) != n) { ok = false; break; }
+    }
+    std::fclose(in);
+    return (std::fclose(out) == 0) && ok;
+}
+} // anonymous namespace
+
+// Settings > Diagnostics: the appliance has no reachable console (SDL owns the keyboard, so
+// Ctrl+Alt+F2 does nothing), so the logs go to a USB stick to be read on another PC.
+void KioskUI::RenderDiagnosticsSettings() {
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Diagnostics");
+    // Which stick: the user's choice, else the first that is not part of the kiosk's own drive
+    // (the boot stick's partitions are labelled KIOSK_*, and its FAT partition shows up as a volume)
+    const std::vector<UsbVolumeInfo> volumes = Core().usb.GetActiveVolumes();
+    static std::string chosen_mount;
+    size_t sel = volumes.size();
+    for (size_t i = 0; i < volumes.size(); ++i) {
+        if (volumes[i].mount_path == chosen_mount) sel = i;
+    }
+    if (sel == volumes.size()) {
+        for (size_t i = 0; i < volumes.size() && sel == volumes.size(); ++i) {
+            if (volumes[i].mount_path.find("/KIOSK_") == std::string::npos && volumes[i].volume_label.find("KIOSK_") == std::string::npos) sel = i;
+        }
+        if (sel == volumes.size() && !volumes.empty()) sel = 0;
+    }
+    if (!volumes.empty()) {
+        const std::string preview = volumes[sel].volume_label + " (" + volumes[sel].mount_path + ")";
+        ImGui::SetNextItemWidth(420.0f);
+        if (ImGui::BeginCombo("Save to##DiagVolume", KioskDisplayText(preview).c_str())) {
+            for (size_t i = 0; i < volumes.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                const std::string item = volumes[i].volume_label + " (" + volumes[i].mount_path + ")";
+                if (ImGui::Selectable(KioskDisplayText(item).c_str(), i == sel)) {
+                    chosen_mount = volumes[i].mount_path;
+                    sel = i;
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+    }
+    if (ImGui::Button("Save Logs to USB Stick", ImVec2(230.0f, 32.0f))) {
+        if (volumes.empty()) {
+            ShowToast("Plug in a USB stick first.", 4.0f);
+        } else {
+            const std::string dir = KioskHost::JoinPath(volumes[sel].mount_path, "kiosk-diagnostics");
+            KioskHost::EnsureDirectoryRecursive(dir);
+            const std::string data = KioskHost::GetDataRootDir();
+            int copied = 0;
+            copied += CopyHostFile(KioskHost::JoinPath(KioskHost::JoinPath(data, "logs"), "current"),
+                                   KioskHost::JoinPath(dir, "dosbox-kiosk-log.txt")) ? 1 : 0;
+            copied += CopyHostFile("/run/dosbox-kiosk-logs/current", KioskHost::JoinPath(dir, "dosbox-kiosk-log-run.txt")) ? 1 : 0;
+            copied += CopyHostFile("/run/kiosk-audio.log", KioskHost::JoinPath(dir, "kiosk-audio.log")) ? 1 : 0;
+            copied += CopyHostFile("/run/kiosk-usb-mount.log", KioskHost::JoinPath(dir, "kiosk-usb-mount.log")) ? 1 : 0;
+            copied += CopyHostFile(KioskHost::GetDefaultBaseConfPath(), KioskHost::JoinPath(dir, "kiosk_base.conf")) ? 1 : 0;
+            ShowToast(copied > 0 ? "Saved " + std::to_string(copied) + " file(s) to kiosk-diagnostics on '" +
+                                       volumes[sel].volume_label + "'. Press Safe Eject before removing it."
+                                 : "Could not write to the USB stick (is it read-only?).",
+                      6.0f);
+        }
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
+    ImGui::TextWrapped("Copies the kiosk log, the sound log and the base configuration to a kiosk-diagnostics folder "
+                       "on the stick chosen above (a FAT32 stick reads best on Windows). For a display problem, start the game, press F12+D once, resume, "
+                       "then save the logs.");
+    ImGui::PopStyleColor();
 }
 
 void KioskUI::RenderToastOverlay(float delta_sec) {
@@ -1096,14 +1269,17 @@ void KioskUI::RenderInteractiveShell() {
             GetManager().RequestDefaultDosboxLaunch();
         }
 
-        const bool is_fs = Kiosk_IsPreBootFullscreen();
-        const char* fs_label = is_fs ? "Windowed" : "Fullscreen";
-        const float fs_btn_w = ImGui::CalcTextSize(fs_label).x + pad_x + 8.0f;
-        if (ImGui::GetItemRectMax().x + 8.0f + fs_btn_w <= win_right) {
-            ImGui::SameLine(0.0f, 8.0f);
-        }
-        if (ImGui::Button(fs_label, ImVec2(fs_btn_w, 30.0f))) {
-            Kiosk_TogglePreBootFullscreen();
+        // Not on the appliance, where the kiosk always owns the whole display
+        if (!KioskHost::IsFullscreenToggleDisabled()) {
+            const bool is_fs = Kiosk_IsPreBootFullscreen();
+            const char* fs_label = is_fs ? "Windowed" : "Fullscreen";
+            const float fs_btn_w = ImGui::CalcTextSize(fs_label).x + pad_x + 8.0f;
+            if (ImGui::GetItemRectMax().x + 8.0f + fs_btn_w <= win_right) {
+                ImGui::SameLine(0.0f, 8.0f);
+            }
+            if (ImGui::Button(fs_label, ImVec2(fs_btn_w, 30.0f))) {
+                Kiosk_TogglePreBootFullscreen();
+            }
         }
 
         ImGui::Spacing();
@@ -1131,9 +1307,9 @@ void KioskUI::RenderInteractiveShell() {
         std::string overlay_key = KioskManager::NormalizeOverlayHotkey(m_cached_config.overlay_hotkey);
         if (overlay_key.empty()) overlay_key = KioskManager::kDefaultOverlayHotkey;
         const std::string hint_text = (vp_size.x >= 960.0f)
-            ? "Arrows/D-Pad: Browse  |  Q/E or LB/RB: Tabs  |  Enter/A: Launch  |  M/Start: Actions  |  C/X: Caddy  |  " +
+            ? "Arrows/D-Pad: Browse  |  Q/E or LB/RB: Tabs  |  Enter/A: Launch  |  M/Start: Actions  |  C/X: Caddy  |  In a game, " +
                   overlay_key + ": Disks"
-            : "Arrows/D-Pad: Browse | Enter/A: Launch | M/Start: Actions | " + overlay_key + ": Disks";
+            : std::string("Arrows/D-Pad: Browse | Enter/A: Launch | M/Start: Actions | In a game, ") + overlay_key + ": Disks";
         ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
         ImGui::TextUnformatted(hint_text.c_str());
         ImGui::PopStyleColor();

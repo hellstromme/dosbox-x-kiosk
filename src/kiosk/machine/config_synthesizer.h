@@ -56,6 +56,14 @@ public:
     // Returns standard kiosk base configuration
     std::string GetDefaultBaseConfig() const;
 
+    // Reads / sets "key = value" inside [section] of a DOSBox-X config text, for the Settings
+    // display options. Names compare case-insensitively; SetConfValue replaces the key's first
+    // line in that section, or adds the key (and the section) when absent, and leaves every other
+    // line as it was.
+    static std::string GetConfValue(const std::string& conf, const std::string& section, const std::string& key);
+    static std::string SetConfValue(const std::string& conf, const std::string& section, const std::string& key,
+                                    const std::string& value);
+
     // Validates that a host path can be safely emitted as a single quoted [autoexec] MOUNT argument
     static bool IsSafeAutoexecMountPath(const std::string& path);
 

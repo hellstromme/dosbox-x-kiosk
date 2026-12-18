@@ -2993,6 +2993,14 @@ void modeSwitched(bool full) {
 
 void GFX_SwitchFullScreen(void)
 {
+#if defined(C_KIOSK)
+    // The KMSDRM appliance owns the whole display; leaving fullscreen there changes the video mode.
+    // Entering fullscreen (startup, with fullscreen=true) must still work, or the picture is never scaled.
+    if (KioskManager::GetInstance().IsKioskModeActive() && KioskHost::IsFullscreenToggleDisabled() &&
+        sdl.desktop.fullscreen) {
+        return;
+    }
+#endif
 #if defined(USE_TTF)
 #if DOSBOXMENU_TYPE == DOSBOXMENU_HMENU
     if (ttf.fullScrn && ttf.inUse && !control->opt_nomenu && static_cast<Section_prop *>(control->GetSection("sdl"))->Get_bool("showmenu")) {
@@ -6167,6 +6175,8 @@ void GFX_Events() {
                 if (kstate == KioskState::STATE_EMULATION_RUNNING) {
                     /* normal_loop() opens the overlay between CPU slices; the events after the
                      * hotkey stay queued for the overlay loop */
+                    extern std::string Kiosk_DescribeDisplay(void);
+                    LOG_MSG("%s", Kiosk_DescribeDisplay().c_str());
                     Kiosk_RequestRuntimeOverlay();
                     break;
                 } else if (kstate == KioskState::STATE_RUNTIME_OVERLAY) {
@@ -9758,6 +9768,30 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
         control->ParseEnv(environ);
 #endif
 
+#if defined(C_KIOSK)
+        /* The kiosk's base configuration (fullscreen, output, shader, aspect) is otherwise first
+         * read when a game is launched, after the window exists: the hub itself would start in
+         * whatever mode DOSBox-X defaults to (windowed, which under KMSDRM is a small video mode). */
+        if (KioskManager::GetInstance().IsKioskModeActive()) {
+            /* -kiosk-conf, else the data folder's base configuration when one exists */
+            std::string kiosk_base_conf = KioskManager::GetInstance().GetBaseConfPath();
+            if (kiosk_base_conf.empty() && KioskHost::FileExists(KioskHost::GetDefaultBaseConfPath())) {
+                kiosk_base_conf = KioskHost::GetDefaultBaseConfPath();
+            }
+            if (!kiosk_base_conf.empty()) {
+                control->ParseConfigFile(kiosk_base_conf.c_str());
+            }
+            if (KioskHost::IsFullscreenToggleDisabled()) {
+                /* The appliance always fills its panel at the panel's own mode */
+                Section* sdl_section = control->GetSection("sdl");
+                if (sdl_section != NULL) {
+                    sdl_section->HandleInputline("fullscreen=true");
+                    sdl_section->HandleInputline("fullresolution=desktop");
+                }
+            }
+        }
+#endif
+
         /* -- initialize logging first, so that higher level inits can report problems to the log file */
         LOG::Init();
 
@@ -11302,10 +11336,42 @@ bool Kiosk_IsPreBootFullscreen(void) {
     return sdl.desktop.fullscreen;
 }
 
+// One line describing the video state, for the log: what a "the picture is too small" report needs
+std::string Kiosk_DescribeDisplay(void) {
+    char buf[512];
+#if defined(C_SDL2)
+    int ww = 0, wh = 0, dw = 0, dh = 0;
+    SDL_DisplayMode dm;
+    memset(&dm, 0, sizeof(dm));
+    if (sdl.window != NULL) {
+        SDL_GetWindowSize(sdl.window, &ww, &wh);
+#if defined(C_OPENGL)
+        if (OpenGL_using()) SDL_GL_GetDrawableSize(sdl.window, &dw, &dh);
+#endif
+        SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(sdl.window), &dm);
+    }
+    snprintf(buf, sizeof(buf),
+        "KIOSK display: driver=%s window=%dx%d drawable=%dx%d display=%dx%d fullscreen=%d opengl=%d perfect=%d "
+        "clip=%d,%d %dx%d full.fixed=%d full=%ux%u aspect=%d draw=%ux%u",
+        SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?", ww, wh, dw, dh, dm.w, dm.h,
+        sdl.desktop.fullscreen ? 1 : 0, OpenGL_using() ? 1 : 0, sdl.desktop.isperfect ? 1 : 0,
+        static_cast<int>(sdl.clip.x), static_cast<int>(sdl.clip.y), static_cast<int>(sdl.clip.w),
+        static_cast<int>(sdl.clip.h), sdl.desktop.full.fixed ? 1 : 0,
+        static_cast<unsigned>(sdl.desktop.full.width), static_cast<unsigned>(sdl.desktop.full.height),
+        render.aspect ? 1 : 0, static_cast<unsigned>(sdl.draw.width), static_cast<unsigned>(sdl.draw.height));
+#else
+    snprintf(buf, sizeof(buf), "KIOSK display: not SDL2");
+#endif
+    return std::string(buf);
+}
+
 void Kiosk_ApplyPreBootFullscreen(bool enable) {
 #if defined(C_SDL2)
     if (sdl.desktop.prevent_fullscreen || sdl.window == NULL) {
         return;
+    }
+    if (!enable && KioskHost::IsFullscreenToggleDisabled()) {
+        return; // Appliance: no window to go back to (see KioskHost::IsFullscreenToggleDisabled)
     }
     if (SDL_SetWindowFullscreen(sdl.window, enable ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) {
         LOG_MSG("KIOSK: SDL_SetWindowFullscreen(%d) failed: %s", enable ? 1 : 0, SDL_GetError());

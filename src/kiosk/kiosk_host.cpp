@@ -115,6 +115,10 @@ KioskHostProfile KioskHost::DetectHostProfile() {
 #endif
 }
 
+bool KioskHost::IsFullscreenToggleDisabled() {
+    return DetectHostProfile() == KioskHostProfile::APPLIANCE_KMSDRM;
+}
+
 const char* KioskHost::GetHostProfileDisplayName(KioskHostProfile profile) {
     switch (profile) {
         case KioskHostProfile::APPLIANCE_KMSDRM:
