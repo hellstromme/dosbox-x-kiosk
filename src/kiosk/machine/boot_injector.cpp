@@ -4,6 +4,7 @@
 
 #include "boot_injector.h"
 #include "kioskext_bin.h"
+#include "kioskwait_bin.h"
 #include "logging.h"
 #include "../fs/fat_volume.h"
 #include "config_synthesizer.h"
@@ -65,6 +66,17 @@ void FormatShortName83(const std::string& filename_8_3, uint8_t out_11[11]) {
     for (size_t i = 0; i < ext.size() && i < 3; ++i) {
         out_11[8 + i] = static_cast<uint8_t>(std::toupper(static_cast<unsigned char>(ext[i])));
     }
+}
+
+// True when the name fits 8.3 without truncation (a 11-character name without a dot is the raw
+// space-padded form and is taken as is).
+bool IsValid83Name(const std::string& filename) {
+    const size_t dot = filename.find('.');
+    if (dot == std::string::npos) {
+        return !filename.empty() && (filename.size() <= 8 || filename.size() == 11);
+    }
+    return dot > 0 && dot <= 8 && filename.size() - dot - 1 <= 3 &&
+           filename.find('.', dot + 1) == std::string::npos;
 }
 
 void SetFat12Entry(uint8_t* fat_base, uint16_t cluster, uint16_t value) {
@@ -326,15 +338,63 @@ bool BootInjector::EnsureOneTimeAutoexecHook(const std::string& hdd_or_autoexec_
     return true;
 }
 
-std::string BootInjector::SynthesizeKioskGoBat(
-    const MachineRecord& /*machine*/, // The item's launch_mechanism alone selects DOS vs Windows
-    const CatalogItemRecord& item
-) const {
-    std::ostringstream ss;
-    ss << "@ECHO OFF\r\n"
-       << "CLS\r\n";
+bool BootInjector::EnsureWin9xWaiter(const std::string& hdd_path) const {
+    if (hdd_path.empty()) return false;
+    const std::vector<uint8_t> waiter(KIOSKWAIT_EXE_BYTES, KIOSKWAIT_EXE_BYTES + KIOSKWAIT_EXE_SIZE);
 
-    // Parse optional leading drive letter (e.g., "C:\GAMES\DOOM2" or "D:\")
+    KioskFatVolume volume;
+    std::string err;
+    const std::string upper_ext = hdd_path.size() >= 4 ? ToUpperAscii(hdd_path.substr(hdd_path.size() - 4)) : "";
+    const bool writable = upper_ext != ".VHD"; // The kiosk FAT writer never modifies VHD containers
+    if (!volume.OpenImageFile(hdd_path, writable, &err)) {
+        LOG_MSG("KIOSK: Win9x waiter skipped: %s", err.c_str());
+        return false;
+    }
+
+    FatDirEntry existing;
+    if (volume.FindPath("\\KIOSKWT.EXE", existing)) {
+        // Never replace a file the kiosk did not write: only an identical copy is ours
+        std::vector<uint8_t> bytes;
+        if (!existing.is_directory && existing.file_size == waiter.size() &&
+            volume.ReadFile(existing, bytes, waiter.size() + 1) && bytes == waiter) {
+            return true; // Idempotent: zero writes when the waiter is already installed
+        }
+        LOG_MSG("KIOSK: Win9x waiter refused: C:\\KIOSKWT.EXE exists and is not the kiosk's waiter");
+        return false;
+    }
+    if (!writable) {
+        LOG_MSG("KIOSK: Win9x waiter missing on VHD image %s; VHDs cannot be modified by the kiosk",
+                hdd_path.c_str());
+        return false;
+    }
+    // Staged and committed through the journaled FAT layer: the image is either updated in full
+    // or left untouched, and an interrupted write is rolled back before the next launch
+    if (!volume.WriteFileReplacing(KioskFatVolume::kRootDir, "KIOSKWT.EXE", waiter, err)) {
+        volume.DiscardChanges();
+        LOG_MSG("KIOSK: Win9x waiter failed: %s", err.c_str());
+        return false;
+    }
+    if (!volume.Commit(&err)) {
+        LOG_MSG("KIOSK: Win9x waiter failed: %s", err.c_str());
+        return false;
+    }
+    return true;
+}
+
+namespace {
+
+// A catalog item's launch fields after validation: drive, directory, executable and arguments.
+struct GuestLaunch {
+    char drive_letter = 'C';
+    std::string work_dir;   // Backslash form, without the drive prefix; may be empty
+    std::string exe;        // Quoted when it contains a space
+    std::string arguments;
+};
+
+// Splits the working directory's drive off and validates every field. Fields may come from
+// imported (untrusted) metadata: never let them inject batch lines, %expansion%, redirection or
+// extra commands into the guest's batch files.
+bool ResolveGuestLaunch(const CatalogItemRecord& item, GuestLaunch& out) {
     std::string work_dir = TrimWhitespace(item.guest_working_dir);
     char drive_letter = 'C';
     if (work_dir.size() >= 2 &&
@@ -343,23 +403,57 @@ std::string BootInjector::SynthesizeKioskGoBat(
         drive_letter = static_cast<char>(std::toupper(static_cast<unsigned char>(work_dir[0])));
         work_dir = work_dir.substr(2);
     }
-
     for (size_t i = 0; i < work_dir.size(); ++i) {
         if (work_dir[i] == '/') work_dir[i] = '\\';
     }
 
-    // Fields may come from imported (untrusted) metadata: never let them inject batch lines,
-    // %expansion%, redirection or extra commands into the guest's B:\KIOSKGO.BAT.
-    const std::string exe_raw = TrimWhitespace(item.guest_executable);
+    std::string exe = TrimWhitespace(item.guest_executable);
     std::string dir_check = work_dir;
     if (dir_check.size() >= 2 && dir_check.front() == '"' && dir_check.back() == '"') {
         dir_check = dir_check.substr(1, dir_check.size() - 2);
     }
     if (!std::isalpha(static_cast<unsigned char>(drive_letter)) ||
         !ConfigSynthesizer::IsSafeGuestDosPath(dir_check) ||
-        !ConfigSynthesizer::IsSafeGuestExecutable(exe_raw) ||
+        !ConfigSynthesizer::IsSafeGuestExecutable(exe) ||
         !ConfigSynthesizer::IsSafeGuestArguments(item.guest_arguments)) {
         LOG_MSG("KIOSK: Rejected unsafe launch command for item %s in KIOSKGO.BAT", item.id.c_str());
+        return false;
+    }
+
+    if (exe.find(' ') != std::string::npos && !exe.empty() && exe.front() != '"') {
+        exe = "\"" + exe + "\"";
+    }
+    out.drive_letter = drive_letter;
+    out.work_dir = work_dir;
+    out.exe = exe;
+    out.arguments = item.guest_arguments;
+    return true;
+}
+
+// Emits "<drive>:" and "CD <dir>" (quoting a directory that contains a space).
+void AppendChangeDirectory(std::ostringstream& ss, const GuestLaunch& launch) {
+    ss << launch.drive_letter << ":\r\n";
+    if (!launch.work_dir.empty()) {
+        if (launch.work_dir.find(' ') != std::string::npos && launch.work_dir.front() != '"') {
+            ss << "CD \"" << launch.work_dir << "\"\r\n";
+        } else {
+            ss << "CD " << launch.work_dir << "\r\n";
+        }
+    }
+}
+
+} // namespace
+
+std::string BootInjector::SynthesizeKioskGoBat(
+    const MachineRecord& /*machine*/, // The item's launch_mechanism alone selects DOS vs Windows
+    const CatalogItemRecord& item
+) const {
+    std::ostringstream ss;
+    ss << "@ECHO OFF\r\n"
+       << "CLS\r\n";
+
+    GuestLaunch launch;
+    if (!ResolveGuestLaunch(item, launch)) {
         ss << "ECHO Kiosk: launch command rejected (unsafe characters).\r\n";
         if (item.return_on_exit) {
             ss << "B:\\KIOSKEXT.COM\r\n";
@@ -367,30 +461,33 @@ std::string BootInjector::SynthesizeKioskGoBat(
         return ss.str();
     }
 
-    ss << drive_letter << ":\r\n";
-    if (!work_dir.empty()) {
-        if (work_dir.find(' ') != std::string::npos && work_dir.front() != '"') {
-            ss << "CD \"" << work_dir << "\"\r\n";
-        } else {
-            ss << "CD " << work_dir << "\r\n";
-        }
-    }
+    AppendChangeDirectory(ss, launch);
 
-    std::string exe_str = TrimWhitespace(item.guest_executable);
-    if (exe_str.find(' ') != std::string::npos && !exe_str.empty() && exe_str.front() != '"') {
-        exe_str = "\"" + exe_str + "\"";
+    if (UsesWin9xWaiter(item)) {
+        // Windows cannot read the B: dispatch floppy, so DOS copies the waiter to C: first. The
+        // waiter starts the program, waits for it and shuts Windows down (APM power-off).
+        // The waiter is installed on C: by the host (EnsureWin9xWaiter) through the journaled FAT
+        // layer; Windows cannot read the B: floppy. If it is missing anyway, skip Windows and fall
+        // through to KIOSKEXT.COM instead of starting Windows without the title.
+        ss << "IF EXIST C:\\KIOSKWT.EXE C:\\WINDOWS\\WIN.COM C:\\KIOSKWT.EXE " << launch.exe;
+        if (!launch.arguments.empty()) {
+            ss << " " << launch.arguments;
+        }
+        ss << "\r\n"
+           << "B:\\KIOSKEXT.COM\r\n"; // Normally unreached: the APM power-off ends the session first
+        return ss.str();
     }
 
     if (IsWindowsLaunchMechanism(item.launch_mechanism)) {
-        ss << "C:\\WINDOWS\\WIN.COM " << exe_str;
-    } else if (ConfigSynthesizer::IsBatchExecutable(exe_str)) {
-        ss << "CALL " << exe_str; // Or DOS chains to it and never runs B:\KIOSKEXT.COM below
+        ss << "C:\\WINDOWS\\WIN.COM " << launch.exe;
+    } else if (ConfigSynthesizer::IsBatchExecutable(launch.exe)) {
+        ss << "CALL " << launch.exe; // Or DOS chains to it and never runs B:\KIOSKEXT.COM below
     } else {
-        ss << exe_str;
+        ss << launch.exe;
     }
 
-    if (!item.guest_arguments.empty()) {
-        ss << " " << item.guest_arguments;
+    if (!launch.arguments.empty()) {
+        ss << " " << launch.arguments;
     }
     ss << "\r\n";
 
@@ -399,6 +496,10 @@ std::string BootInjector::SynthesizeKioskGoBat(
     }
 
     return ss.str();
+}
+
+bool BootInjector::UsesWin9xWaiter(const CatalogItemRecord& item) {
+    return item.launch_mechanism == LaunchMechanism::WIN9X_RUNONCE_HOOK && item.return_on_exit;
 }
 
 bool BootInjector::BuildFat12ImageInMemory(
@@ -468,6 +569,10 @@ bool BootInjector::BuildFat12ImageInMemory(
 
     for (size_t fi = 0; fi < files.size(); ++fi) {
         const DispatchFileEntry& file = files[fi];
+        if (!IsValid83Name(file.filename_8_3)) {
+            LOG_MSG("KIOSK: Dispatch file name '%s' is not a valid 8.3 name", file.filename_8_3.c_str());
+            return false; // Would be silently truncated and then not found by the guest
+        }
         uint8_t* dent = root_dir + (dir_index * 32);
         FormatShortName83(file.filename_8_3, dent);
         dent[11] = 0x20; // ATTR_ARCHIVE

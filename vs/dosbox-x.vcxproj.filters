@@ -3024,6 +3024,9 @@
     <ClInclude Include="..\src\kiosk\machine\kioskext_bin.h">
       <Filter>Sources\kiosk\machine</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\kiosk\machine\kioskwait_bin.h">
+      <Filter>Sources\kiosk\machine</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\kiosk\ui\view_disk_caddy.h">
       <Filter>Sources\kiosk\ui</Filter>
     </ClInclude>

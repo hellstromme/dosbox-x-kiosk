@@ -25,7 +25,7 @@ libkiosk_a_SOURCES = kiosk_main.cpp kiosk_main.h kiosk_types.h kiosk_frontend.h 
                      emu_bridge/kiosk_media_bridge.cpp emu_bridge/kiosk_media_bridge.h \
                      machine/archetypes.cpp machine/archetypes.h \
                      machine/config_synthesizer.cpp machine/config_synthesizer.h \
-                     machine/boot_injector.cpp machine/boot_injector.h machine/kioskext_bin.h \
+                     machine/boot_injector.cpp machine/boot_injector.h machine/kioskext_bin.h machine/kioskwait_bin.h \
                      fs/fat_volume.cpp fs/fat_volume.h \
                      fs/win9x_precopy.cpp fs/win9x_precopy.h \
                      ingest/signature_matcher.cpp ingest/signature_matcher.h \
