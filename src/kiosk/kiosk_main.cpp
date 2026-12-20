@@ -969,6 +969,16 @@ bool KioskManager::SynthesizeAndPrepareLaunch(std::string& out_synthesized_conf)
             return false;
         } else {
             std::string dispatch_path = KioskHost::GetSessionDispatchImagePath();
+            if (item_ptr != nullptr && BootInjector::UsesWin9xWaiter(*item_ptr) &&
+                !m_ctx.boot_injector.EnsureWin9xWaiter(machine.primary_hdd_path)) {
+                // Without the waiter Windows would stay on its desktop after the title exits, so
+                // start the title as a non-returning launch: the user shuts Windows down by hand
+                // (the shutdown trap still returns to the carousel). `item` is this launch's copy.
+                LOG_MSG("KIOSK: Win9x waiter unavailable on '%s'; launching '%s' without automatic return.",
+                        machine.primary_hdd_path.c_str(), item.id.c_str());
+                KioskNotices::PostNow("This game will not return to the menu by itself. Shut Windows down when you finish.", 6.0f);
+                item.return_on_exit = false;
+            }
             for (const auto& b : caddy) {
                 if (b.target_drive == "B") {
                     LOG_MSG("KIOSK: Drive B: is reserved for ephemeral dispatch floppy during REAL_HDD_BOOT; redirecting B: caddy media '%s' to Drive A: swap queue.",
