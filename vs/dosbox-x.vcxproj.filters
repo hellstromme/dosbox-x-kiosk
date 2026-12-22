@@ -1872,6 +1872,9 @@
     <ClCompile Include="..\src\kiosk\fs\fat_volume.cpp">
       <Filter>Sources\kiosk\fs</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\kiosk\fs\win9x_precopy.cpp">
+      <Filter>Sources\kiosk\fs</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\kiosk\ingest\archive\hdd_inject.cpp">
       <Filter>Sources\kiosk\ingest\archive</Filter>
     </ClCompile>
@@ -3049,6 +3052,9 @@
       <Filter>Sources\kiosk\emu_bridge</Filter>
     </ClInclude>
     <ClInclude Include="..\src\kiosk\fs\fat_volume.h">
+      <Filter>Sources\kiosk\fs</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\kiosk\fs\win9x_precopy.h">
       <Filter>Sources\kiosk\fs</Filter>
     </ClInclude>
     <ClInclude Include="..\src\kiosk\ingest\archive\import_util.h">
