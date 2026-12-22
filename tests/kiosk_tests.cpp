@@ -14908,7 +14908,7 @@ TEST(KioskWin9xPrecopyTest, DiskWithoutATagIsLeftAlone) {
     const std::string hdd = PrepareDiskForSetupRetry(base, false, false);
     ASSERT_FALSE(hdd.empty());
     EXPECT_EQ(KioskSetupRetry::NOT_APPLICABLE, KioskWin9xRetryInterruptedSetup(hdd));
-    EXPECT_EQ(KioskSetupRetry::NOT_APPLICABLE, KioskWin9xRetryInterruptedSetup(base + ".missing.img"));
+    EXPECT_EQ(KioskSetupRetry::FAILED, KioskWin9xRetryInterruptedSetup(base + ".missing.img")) << "an unreadable image is a failure, not a disk to retry";
     KioskTestRemove(base + ".iso");
     KioskTestRemove(hdd);
 }
