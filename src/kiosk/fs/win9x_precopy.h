@@ -117,18 +117,22 @@ bool KioskExtractWin9xBootFiles(const KioskIso9660Reader& iso, KioskWin9xBootFil
 // C:\AUTOEXEC.BAT of the prepared disk: runs C:\WIN9X\SETUP.EXE /is /nm
 std::string KioskBuildWin9xSetupAutoexec(const std::string& folder = kWin9xSetupTargetFolder);
 
-// A file only a finished Windows 9x Setup leaves on C: (see KioskWin9xSetupFinished)
-extern const char* const kWin9xSetupDoneMarker;
+// C:\SYSTEM.1ST (read-only, hidden, system): Win95 OSR2 Setup writes it at the end of its file copy,
+// just before its first restart. Until then Setup runs only from DOS, from this disk's AUTOEXEC. After
+// it, Windows carries Setup on by itself at every start (phase 2, the last restart), so no
+// AUTOEXEC run is needed and re-running SETUP.EXE would be wrong.
+extern const char* const kWin9xSetupCopiedMarker;
 
 enum class KioskSetupRetry {
     NOT_APPLICABLE, // No SETUPRAN.TAG: not a pre-copy disk, or Setup never started
-    FINISHED,       // The tag is there and Setup finished: nothing to do
-    RETRY_ARMED,    // The tag was there without a finished Setup and has been removed
+    FINISHED,       // The tag is there and Setup got past its file copy: Windows continues it itself
+    RETRY_ARMED,    // Setup never got past its file copy: the tag has been removed
     FAILED          // The disk could not be read or written; it is left as it was
 };
 // Called when the kiosk starts a session on a hard disk (never for a restart inside a running
 // session, which is how Setup itself restarts the PC). The tag that stops Setup from looping on
-// its own restarts is removed when Setup did not finish, so the prepared disk runs Setup again.
+// its own restarts is removed when Setup stopped before the end of its file copy, so the prepared
+// disk runs Setup again. Setup's own restarts all come after that point.
 KioskSetupRetry KioskWin9xRetryInterruptedSetup(const std::string& hdd_image_path);
 
 // ----------------------------------------------------------------------------

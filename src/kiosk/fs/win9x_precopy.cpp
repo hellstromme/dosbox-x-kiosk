@@ -602,7 +602,7 @@ std::string KioskBuildWin9xSetupAutoexec(const std::string& folder) {
            ":DONE\r\n";
 }
 
-const char* const kWin9xSetupDoneMarker = "\\WINDOWS\\SYSTEM.1ST";
+const char* const kWin9xSetupCopiedMarker = "\\SYSTEM.1ST";
 
 KioskSetupRetry KioskWin9xRetryInterruptedSetup(const std::string& hdd_image_path) {
     if (hdd_image_path.empty()) return KioskSetupRetry::NOT_APPLICABLE;
@@ -617,7 +617,7 @@ KioskSetupRetry KioskWin9xRetryInterruptedSetup(const std::string& hdd_image_pat
     }
     FatDirEntry entry;
     if (!volume.FindPath("\\SETUPRAN.TAG", entry) || entry.is_directory) return KioskSetupRetry::NOT_APPLICABLE;
-    if (volume.FindPath(kWin9xSetupDoneMarker, entry)) return KioskSetupRetry::FINISHED;
+    if (volume.FindPath(kWin9xSetupCopiedMarker, entry)) return KioskSetupRetry::FINISHED;
     if (!volume.RemoveFile(KioskFatVolume::kRootDir, "SETUPRAN.TAG", err) || !volume.Commit(&err)) {
         volume.DiscardChanges();
         LOG_MSG("KIOSK: Could not re-arm an interrupted Windows Setup: %s", err.c_str());

@@ -14836,7 +14836,7 @@ TEST(KioskWin9xPrecopyTest, PreparedDiskHoldsBootFilesAutoexecAndTheSetupTree) {
 
 namespace {
 // A prepared Win9x disk (as the wizard leaves it) with the files the test asks for added to C:
-std::string PrepareDiskForSetupRetry(const std::string& base, bool tag, bool finished) {
+std::string PrepareDiskForSetupRetry(const std::string& base, bool tag, bool copied) {
     const std::string iso_path = base + ".iso", hdd = base + ".img";
     std::vector<uint8_t> floppy;
     if (!WriteTestFile(iso_path, BuildWin98TestIso(true, &floppy)) || !CreateZeroImage(hdd, 200)) return "";
@@ -14846,17 +14846,15 @@ std::string PrepareDiskForSetupRetry(const std::string& base, bool tag, bool fin
     if (!vol.OpenImageFile(hdd, true, &err)) return "";
     const std::vector<uint8_t> text(8, 'x');
     if (tag && !vol.AddFile(KioskFatVolume::kRootDir, "SETUPRAN.TAG", text, false, err)) return "";
-    if (finished) {
-        uint32_t dir = 0;
-        if (!vol.EnsureDirectoryPath("\\WINDOWS", false, dir, err)) return "";
-        if (!vol.AddFile(dir, "SYSTEM.1ST", text, false, err)) return "";
+    if (copied) {
+        if (!vol.AddFile(KioskFatVolume::kRootDir, "SYSTEM.1ST", text, false, err)) return "";
     }
     if (!vol.Commit(&err)) return "";
     return hdd;
 }
 }
 
-TEST(KioskWin9xPrecopyTest, InterruptedSetupGetsItsTagRemovedSoItRunsAgain) {
+TEST(KioskWin9xPrecopyTest, SetupStoppedDuringItsFileCopyGetsItsTagRemovedSoItRunsAgain) {
     const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_retry1";
     const std::string hdd = PrepareDiskForSetupRetry(base, true, false);
     ASSERT_FALSE(hdd.empty());
@@ -14874,7 +14872,7 @@ TEST(KioskWin9xPrecopyTest, InterruptedSetupGetsItsTagRemovedSoItRunsAgain) {
     KioskTestRemove(hdd);
 }
 
-TEST(KioskWin9xPrecopyTest, FinishedSetupKeepsItsTag) {
+TEST(KioskWin9xPrecopyTest, SetupPastItsFileCopyKeepsItsTag) {
     const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_retry2";
     const std::string hdd = PrepareDiskForSetupRetry(base, true, true);
     ASSERT_FALSE(hdd.empty());
