@@ -1125,15 +1125,43 @@ void KioskUI::RenderDisplaySettings() {
 }
 
 namespace {
-// Copies a host file to dest; false when it cannot be read or written (a missing source is not an error worth a toast)
-bool CopyHostFile(const std::string& from, const std::string& to) {
+// The export folder on the stick. On POSIX it is held open as a descriptor (opened without following
+// links) and every file is created relative to it, so the folder cannot be swapped for a link mid-export.
+struct ExportDir {
+    std::string path; // Windows (and for display)
+#ifndef _WIN32
+    int fd = -1;
+    ~ExportDir() { if (fd >= 0) ::close(fd); }
+#endif
+};
+
+// Creates/opens <mount>/kiosk-diagnostics; false when that is not possible
+bool OpenExportDir(const std::string& mount, ExportDir& out) {
+    out.path = KioskHost::JoinPath(mount, "kiosk-diagnostics");
+#ifndef _WIN32
+    const int root = ::open(mount.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0) return false;
+    if (mkdirat(root, "kiosk-diagnostics", 0755) != 0 && errno != EEXIST) { ::close(root); return false; }
+    out.fd = openat(root, "kiosk-diagnostics", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    ::close(root);
+    return out.fd >= 0;
+#else
+    KioskHost::EnsureDirectoryRecursive(out.path);
+    return true;
+#endif
+}
+
+// Copies a host file into the export folder as leaf; false when it cannot be read or written (a missing
+// source is not an error worth a toast)
+bool CopyHostFile(const std::string& from, const ExportDir& dir, const std::string& leaf) {
     std::FILE* in = KioskHost::OpenFile(from, "rb");
     if (in == nullptr) return false;
     std::FILE* out = nullptr;
 #ifndef _WIN32
     {   // Never write through a link on the stick (it could point at the kiosk's own files), and never
-        // block on a FIFO: open without following links, check the opened file, only then truncate.
-        const int fd = ::open(to.c_str(), O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
+        // block on a FIFO: open relative to the folder without following links, check the opened file,
+        // only then truncate.
+        const int fd = openat(dir.fd, leaf.c_str(), O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
         if (fd < 0) { std::fclose(in); return false; }
         struct stat st;
         if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || ftruncate(fd, 0) != 0) {
@@ -1145,6 +1173,7 @@ bool CopyHostFile(const std::string& from, const std::string& to) {
         if (out == nullptr) ::close(fd);
     }
 #else
+    const std::string to = KioskHost::JoinPath(dir.path, leaf);
     out = KioskHost::OpenFile(to, "wb");
 #endif
     if (out == nullptr) { std::fclose(in); return false; }
@@ -1157,7 +1186,14 @@ bool CopyHostFile(const std::string& from, const std::string& to) {
     if (std::ferror(in) != 0) ok = false;
     std::fclose(in);
     const bool closed = (std::fclose(out) == 0);
-    if (!ok || !closed) { KioskHost::RemoveFile(to); return false; }
+    if (!ok || !closed) {
+#ifndef _WIN32
+        unlinkat(dir.fd, leaf.c_str(), 0);
+#else
+        KioskHost::RemoveFile(KioskHost::JoinPath(dir.path, leaf));
+#endif
+        return false;
+    }
     return true;
 }
 } // anonymous namespace
@@ -1203,28 +1239,22 @@ void KioskUI::RenderDiagnosticsSettings() {
         if (volumes.empty()) {
             ShowToast("Plug in a USB stick first.", 4.0f);
         } else {
-            const std::string dir = KioskHost::JoinPath(volumes[sel].mount_path, "kiosk-diagnostics");
-            KioskHost::EnsureDirectoryRecursive(dir);
-#ifndef _WIN32
-            {   // The folder must be a real directory on the stick, not a link elsewhere
-                struct stat dst;
-                if (lstat(dir.c_str(), &dst) != 0 || !S_ISDIR(dst.st_mode)) {
-                    ShowToast("Could not create the kiosk-diagnostics folder on that stick.", 5.0f);
-                    return;
-                }
+            ExportDir dir;
+            if (!OpenExportDir(volumes[sel].mount_path, dir)) {
+                ShowToast("Could not create the kiosk-diagnostics folder on that stick.", 5.0f);
+                return;
             }
-#endif
             const std::string data = KioskHost::GetDataRootDir();
             int copied = 0;
-            copied += CopyHostFile(KioskHost::JoinPath(KioskHost::JoinPath(data, "logs"), "current"),
-                                   KioskHost::JoinPath(dir, "dosbox-kiosk-log.txt")) ? 1 : 0;
-            copied += CopyHostFile("/run/dosbox-kiosk-logs/current", KioskHost::JoinPath(dir, "dosbox-kiosk-log-run.txt")) ? 1 : 0;
-            copied += CopyHostFile("/run/kiosk-audio.log", KioskHost::JoinPath(dir, "kiosk-audio.log")) ? 1 : 0;
-            copied += CopyHostFile("/run/kiosk-usb-mount.log", KioskHost::JoinPath(dir, "kiosk-usb-mount.log")) ? 1 : 0;
+            copied += CopyHostFile(KioskHost::JoinPath(KioskHost::JoinPath(data, "logs"), "current"), dir,
+                                   "dosbox-kiosk-log.txt") ? 1 : 0;
+            copied += CopyHostFile("/run/dosbox-kiosk-logs/current", dir, "dosbox-kiosk-log-run.txt") ? 1 : 0;
+            copied += CopyHostFile("/run/kiosk-audio.log", dir, "kiosk-audio.log") ? 1 : 0;
+            copied += CopyHostFile("/run/kiosk-usb-mount.log", dir, "kiosk-usb-mount.log") ? 1 : 0;
             {
                 const std::string effective_conf = KioskManager::GetInstance().GetBaseConfPath();
                 copied += CopyHostFile(effective_conf.empty() ? KioskHost::GetDefaultBaseConfPath() : effective_conf,
-                                       KioskHost::JoinPath(dir, "kiosk_base.conf")) ? 1 : 0;
+                                       dir, "kiosk_base.conf") ? 1 : 0;
             }
             ShowToast(copied > 0 ? "Saved " + std::to_string(copied) + " file(s) to kiosk-diagnostics on '" +
                                        volumes[sel].volume_label + "'. Press Safe Eject before removing it."
