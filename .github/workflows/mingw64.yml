@@ -58,6 +58,8 @@ jobs:
           sed -i -e "s/^mingw_arch=\(.*\)/mingw_arch=(\'mingw64\')/" PKGBUILD
           # [KIOSK] gitlab.freedesktop.org sometimes serves the libslirp tarball with different bytes, so the
           # pinned sha256 fails. Retry with a pause and a fresh download. The checksum is still enforced.
+          # [KIOSK] The MSYS2 binary package avoids the source download entirely. The source build below is the fallback.
+          if pacman --noconfirm -S --needed mingw-w64-x86_64-libslirp; then echo "Installed libslirp from the MSYS2 repository"; exit 0; fi
           ok=0
           for attempt in 1 2 3 4; do
             if MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm; then ok=1; break; fi
