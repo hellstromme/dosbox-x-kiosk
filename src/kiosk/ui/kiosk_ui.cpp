@@ -1028,9 +1028,15 @@ void KioskUI::RenderToastOverlay(float delta_sec) {
     ImGui::PushStyleColor(ImGuiCol_Border, m_theme.accent);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
     if (ImGui::Begin("##KioskToast", nullptr, flags)) {
+        // Wrap inside the viewport (the 24 px anchor margin on both sides): a long notice or machine
+        // name would otherwise be one centred line wider than a 640 px window, cut at both ends
+        const float vp_w = vp ? vp->WorkSize.x : 1280.0f;
+        const float wrap_x = (std::max)(120.0f, vp_w - 48.0f - ImGui::GetStyle().WindowPadding.x);
+        ImGui::PushTextWrapPos(wrap_x);
         ImGui::PushStyleColor(ImGuiCol_Text, m_theme.accent);
         ImGui::TextUnformatted(m_toast_message.c_str());
         ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
     }
     ImGui::End();
     ImGui::PopStyleVar();

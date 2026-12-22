@@ -30,6 +30,7 @@
 #include "ui/confirm_modal.h"
 #include "ui/onscreen_keyboard.h"
 #include "ui/ui_label.h"
+#include "fs/win9x_precopy.h"
 #include "kiosk_main.h"
 #include "control.h"
 #include "kiosk_core.h"
@@ -14478,6 +14479,411 @@ TEST(KioskUpstreamGateTest, AtapiMediaChangeKeepsUpstreamSenseOutsideKioskMode) 
         EXPECT_EQ(0x06u, sk); // UNIT ATTENTION
         EXPECT_EQ(0x28u, asc);
     }
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// WIN9X_CAB_PRECOPY: ISO reader, FAT16 formatter, boot files from the CD's floppy, pre-copy
+// ---------------------------------------------------------------------------------------------
+namespace {
+
+void PutIsoU32(std::vector<uint8_t>& b, size_t off, uint32_t v) {
+    for (int i = 0; i < 4; ++i) {
+        b[off + i] = static_cast<uint8_t>(v >> (8 * i));
+        b[off + 7 - i] = static_cast<uint8_t>(v >> (8 * i));
+    }
+}
+
+// Appends an ISO 9660 directory record to the extent that starts at `dir_off`
+void AddIsoRecord(std::vector<uint8_t>& iso, size_t dir_off, size_t& pos, const std::string& name, bool dir,
+                  uint32_t lba, uint32_t size) {
+    const size_t nlen = name.size();
+    size_t len = 33 + nlen;
+    if (len % 2) ++len;
+    uint8_t* r = &iso[dir_off + pos];
+    r[0] = static_cast<uint8_t>(len);
+    PutIsoU32(iso, dir_off + pos + 2, lba);
+    PutIsoU32(iso, dir_off + pos + 10, size);
+    r[25] = dir ? 2 : 0;
+    r[32] = static_cast<uint8_t>(nlen);
+    std::memcpy(r + 33, name.data(), nlen);
+    pos += len;
+}
+
+std::vector<uint8_t> PatternBytes(size_t n, uint8_t seed) {
+    std::vector<uint8_t> v(n);
+    for (size_t i = 0; i < n; ++i) v[i] = static_cast<uint8_t>(seed + i * 7);
+    return v;
+}
+
+// A small Windows 98 style CD: boot floppy (El Torito, 1.44 MB emulation), WIN98\SETUP.EXE,
+// WIN98\BASE4.CAB and WIN98\SUB\X.INF. `with_setup` false leaves out SETUP.EXE and the CAB.
+std::vector<uint8_t> BuildWin98TestIso(bool with_setup, std::vector<uint8_t>* out_floppy = nullptr) {
+    const uint32_t kFloppyLba = 30U;
+    std::vector<DispatchFileEntry> files;
+    DispatchFileEntry f;
+    f.filename_8_3 = "IO.SYS";      f.data = PatternBytes(9000, 1);  files.push_back(f);
+    f.filename_8_3 = "MSDOS.SYS";   f.data = PatternBytes(300, 2);   files.push_back(f);
+    f.filename_8_3 = "COMMAND.COM"; f.data = PatternBytes(4000, 3);  files.push_back(f);
+    f.filename_8_3 = "CONFIG.SYS";  f.data = PatternBytes(20, 4);    files.push_back(f);
+    std::vector<uint8_t> floppy;
+    EXPECT_TRUE(BootInjector::GetInstance().BuildFat12ImageInMemory(files, floppy));
+    for (size_t i = 62; i < 510; ++i) floppy[i] = static_cast<uint8_t>(0xA0 + i); // A loader to transplant
+    if (out_floppy) *out_floppy = floppy;
+
+    std::vector<uint8_t> iso(static_cast<size_t>(kFloppyLba + 720U + 4U) * 2048U, 0);
+    // Primary volume descriptor with the root directory record at block 20
+    uint8_t* pvd = &iso[16 * 2048];
+    pvd[0] = 1;
+    std::memcpy(pvd + 1, "CD001", 5);
+    pvd[156] = 34;
+    PutIsoU32(iso, 16 * 2048 + 156 + 2, 20);
+    PutIsoU32(iso, 16 * 2048 + 156 + 10, 2048);
+    pvd[156 + 25] = 2;
+    pvd[156 + 32] = 1;
+    // El Torito boot record and catalog
+    uint8_t* br = &iso[17 * 2048];
+    br[0] = 0;
+    std::memcpy(br + 1, "CD001", 5);
+    std::memcpy(br + 7, "EL TORITO SPECIFICATION", 23);
+    br[71] = 18;
+    uint8_t* cat = &iso[18 * 2048];
+    cat[0] = 1; cat[30] = 0x55; cat[31] = 0xAA;
+    cat[32] = 0x88; cat[33] = 2; // 1.44 MB floppy emulation
+    cat[32 + 6] = 1;
+    cat[32 + 8] = static_cast<uint8_t>(kFloppyLba);
+    std::memcpy(&iso[kFloppyLba * 2048], floppy.data(), floppy.size());
+
+    size_t pos = 0;
+    AddIsoRecord(iso, 20 * 2048, pos, std::string(1, '\0'), true, 20, 2048);
+    AddIsoRecord(iso, 20 * 2048, pos, std::string(1, '\1'), true, 20, 2048);
+    AddIsoRecord(iso, 20 * 2048, pos, "WIN98", true, 21, 2048);
+    AddIsoRecord(iso, 20 * 2048, pos, "README.TXT;1", false, 29, 10);
+    pos = 0;
+    AddIsoRecord(iso, 21 * 2048, pos, std::string(1, '\0'), true, 21, 2048);
+    AddIsoRecord(iso, 21 * 2048, pos, std::string(1, '\1'), true, 20, 2048);
+    if (with_setup) {
+        AddIsoRecord(iso, 21 * 2048, pos, "SETUP.EXE;1", false, 22, 3000);
+        AddIsoRecord(iso, 21 * 2048, pos, "BASE4.CAB;1", false, 24, 5000);
+    }
+    AddIsoRecord(iso, 21 * 2048, pos, "SUB", true, 27, 2048);
+    pos = 0;
+    AddIsoRecord(iso, 27 * 2048, pos, std::string(1, '\0'), true, 27, 2048);
+    AddIsoRecord(iso, 27 * 2048, pos, std::string(1, '\1'), true, 21, 2048);
+    AddIsoRecord(iso, 27 * 2048, pos, "X.INF;1", false, 28, 10);
+    const std::vector<uint8_t> setup = PatternBytes(3000, 11), cab = PatternBytes(5000, 12), inf = PatternBytes(10, 13);
+    std::memcpy(&iso[22 * 2048], setup.data(), setup.size());
+    std::memcpy(&iso[24 * 2048], cab.data(), cab.size());
+    std::memcpy(&iso[28 * 2048], inf.data(), inf.size());
+    return iso;
+}
+
+bool WriteTestFile(const std::string& path, const std::vector<uint8_t>& bytes) {
+    std::FILE* f = KioskHost::OpenFile(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    std::fclose(f);
+    return ok;
+}
+
+// Zero-filled (sparse where the OS allows) disk image of size_mb megabytes
+bool CreateZeroImage(const std::string& path, uint64_t size_mb) {
+    std::FILE* f = KioskHost::OpenFile(path.c_str(), "wb");
+    if (!f) return false;
+    const std::vector<uint8_t> chunk(1024 * 1024, 0);
+    bool ok = true;
+    for (uint64_t i = 0; i < size_mb && ok; ++i) ok = std::fwrite(chunk.data(), 1, chunk.size(), f) == chunk.size();
+    std::fclose(f);
+    return ok;
+}
+
+} // namespace
+
+TEST(KioskWin9xPrecopyTest, IsoReaderListsFindsAndReadsFiles) {
+    const std::string path = KioskHost::GetSessionDispatchImagePath() + ".w9x_iso.iso";
+    ASSERT_TRUE(WriteTestFile(path, BuildWin98TestIso(true)));
+    KioskIso9660Reader iso;
+    std::string err;
+    ASSERT_TRUE(iso.Open(path, &err)) << err;
+
+    std::vector<KioskIsoEntry> root;
+    ASSERT_TRUE(iso.ListDirectory("", root));
+    ASSERT_EQ(2u, root.size());
+    EXPECT_EQ("WIN98", root[0].name);
+    EXPECT_TRUE(root[0].is_directory);
+    EXPECT_EQ("README.TXT", root[1].name) << "the ;1 version suffix is dropped";
+
+    KioskIsoEntry e;
+    ASSERT_TRUE(iso.FindPath("win98/sub/x.inf", e)) << "lookups ignore case";
+    std::vector<uint8_t> data;
+    ASSERT_TRUE(iso.ReadFile(e, data));
+    EXPECT_EQ(PatternBytes(10, 13), data);
+    EXPECT_FALSE(iso.FindPath("WIN98/NOPE.EXE", e));
+
+    std::string folder;
+    ASSERT_TRUE(KioskFindWin9xSetupFolder(iso, folder));
+    EXPECT_EQ("WIN98", folder);
+    KioskTestRemove(path);
+}
+
+TEST(KioskWin9xPrecopyTest, SetupFolderNeedsSetupExeAndCabs) {
+    const std::string path = KioskHost::GetSessionDispatchImagePath() + ".w9x_nosetup.iso";
+    ASSERT_TRUE(WriteTestFile(path, BuildWin98TestIso(false)));
+    KioskIso9660Reader iso;
+    ASSERT_TRUE(iso.Open(path));
+    std::string folder;
+    EXPECT_FALSE(KioskFindWin9xSetupFolder(iso, folder));
+    KioskTestRemove(path);
+}
+
+TEST(KioskWin9xPrecopyTest, ProbeAcceptsABootableCdAndExplainsWhyNotOtherwise) {
+    const std::string path = KioskHost::GetSessionDispatchImagePath() + ".w9x_probe.iso";
+    std::string why;
+    ASSERT_TRUE(WriteTestFile(path, BuildWin98TestIso(true)));
+    EXPECT_TRUE(KioskProbeWin9xPrecopy(path, why)) << why;
+    ASSERT_TRUE(WriteTestFile(path, BuildWin98TestIso(false)));
+    EXPECT_FALSE(KioskProbeWin9xPrecopy(path, why));
+    EXPECT_FALSE(why.empty());
+    // A CD without a boot record (Windows 95 retail): the installer cannot be pre-copied
+    std::vector<uint8_t> iso = BuildWin98TestIso(true);
+    std::memset(&iso[17 * 2048], 0, 2048);
+    ASSERT_TRUE(WriteTestFile(path, iso));
+    why.clear();
+    EXPECT_FALSE(KioskProbeWin9xPrecopy(path, why));
+    EXPECT_NE(std::string::npos, why.find("bootable"));
+    KioskTestRemove(path);
+}
+
+TEST(KioskWin9xPrecopyTest, MalformedBootFloppyAndBadGeometryAreRefused) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_mal";
+    // A boot floppy whose loader area is all zero cannot boot anything
+    std::vector<uint8_t> iso = BuildWin98TestIso(true);
+    const size_t floppy_off = 30U * 2048U;
+    std::memset(&iso[floppy_off + 62], 0, 448);
+    ASSERT_TRUE(WriteTestFile(base + ".iso", iso));
+    std::string why;
+    EXPECT_FALSE(KioskProbeWin9xPrecopy(base + ".iso", why));
+    EXPECT_NE(std::string::npos, why.find("loader"));
+
+    ASSERT_TRUE(CreateZeroImage(base + ".img", 20));
+    KioskFormatOptions opt;
+    opt.heads = 0;
+    EXPECT_FALSE(KioskFormatPartitionedFatImage(base + ".img", opt, why));
+    opt.heads = 16;
+    opt.sectors_per_track = 64;
+    EXPECT_FALSE(KioskFormatPartitionedFatImage(base + ".img", opt, why));
+    KioskTestRemove(base + ".iso");
+    KioskTestRemove(base + ".img");
+}
+
+TEST(KioskWin9xPrecopyTest, AutoexecFollowsTheSetupFolder) {
+    EXPECT_NE(std::string::npos, KioskBuildWin9xSetupAutoexec().find("CD \\WIN9X"));
+    const std::string other = KioskBuildWin9xSetupAutoexec("INSTALL");
+    EXPECT_NE(std::string::npos, other.find("CD \\INSTALL\r\n"));
+    EXPECT_EQ(std::string::npos, other.find("WIN9X"));
+    // The file Setup restores after the install must not start Setup again: it is marked before Setup runs
+    const std::string once = KioskBuildWin9xSetupAutoexec();
+    const size_t guard = once.find("IF EXIST C:\\SETUPRAN.TAG GOTO DONE");
+    const size_t mark = once.find("> C:\\SETUPRAN.TAG");
+    const size_t setup = once.find("SETUP.EXE");
+    ASSERT_NE(std::string::npos, guard);
+    ASSERT_NE(std::string::npos, mark);
+    ASSERT_NE(std::string::npos, setup);
+    EXPECT_LT(guard, mark);
+    EXPECT_LT(mark, setup);
+    EXPECT_NE(std::string::npos, once.find("\r\n:DONE\r\n"));
+}
+
+TEST(KioskWin9xPrecopyTest, IsoReaderRefusesNonIso) {
+    const std::string path = KioskHost::GetSessionDispatchImagePath() + ".w9x_notiso.bin";
+    ASSERT_TRUE(WriteTestFile(path, std::vector<uint8_t>(40 * 2048, 0x5A)));
+    KioskIso9660Reader iso;
+    std::string err;
+    EXPECT_FALSE(iso.Open(path, &err));
+    EXPECT_FALSE(err.empty());
+    KioskTestRemove(path);
+}
+
+TEST(KioskWin9xPrecopyTest, FormattedImageMountsAsFat16OrFat32WithAnActivePartition) {
+    const std::string path = KioskHost::GetSessionDispatchImagePath() + ".w9x_fmt.img";
+    for (int pass = 0; pass < 2; ++pass) {
+        const uint64_t mb = pass == 0 ? 64U : 1024U;
+        ASSERT_TRUE(CreateZeroImage(path, mb));
+        KioskFormatOptions opt;
+        opt.fs_type = pass == 0 ? FilesystemType::FAT16 : FilesystemType::FAT32;
+        std::string err;
+        ASSERT_TRUE(KioskFormatPartitionedFatImage(path, opt, err)) << err;
+        // A second format is refused: the disk now has a partition table
+        EXPECT_FALSE(KioskFormatPartitionedFatImage(path, opt, err));
+
+        KioskFatVolume vol;
+        ASSERT_TRUE(vol.OpenImageFile(path, false, &err)) << err;
+        EXPECT_EQ(opt.fs_type, vol.GetFilesystemType());
+        EXPECT_EQ(63u, vol.GetPartitionLbaStart());
+        EXPECT_GT(vol.ComputeFreeBytes(), mb * 1024U * 1024U * 9U / 10U);
+        vol.Close();
+
+        uint8_t mbr[512];
+        std::FILE* f = KioskHost::OpenFile(path.c_str(), "rb");
+        ASSERT_NE(nullptr, f);
+        ASSERT_EQ(512u, std::fread(mbr, 1, 512, f));
+        std::fclose(f);
+        EXPECT_EQ(0x55, mbr[510]);
+        EXPECT_EQ(0xAA, mbr[511]);
+        EXPECT_EQ(0x80, mbr[446]) << "the partition is active";
+        KioskTestRemove(path);
+    }
+}
+
+TEST(KioskWin9xPrecopyTest, Fat16UpgradesToFat32OnlyWhenTheDiskIsTooBig) {
+    EXPECT_EQ(FilesystemType::FAT16, KioskChooseFatTypeForImage(2040ULL * 2048U, FilesystemType::FAT16));
+    EXPECT_EQ(FilesystemType::FAT32, KioskChooseFatTypeForImage(4096ULL * 2048U, FilesystemType::FAT16));
+    EXPECT_EQ(FilesystemType::FAT32, KioskChooseFatTypeForImage(100ULL * 2048U, FilesystemType::FAT32));
+}
+
+TEST(KioskWin9xPrecopyTest, PreparedDiskHoldsBootFilesAutoexecAndTheSetupTree) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_prep";
+    const std::string iso_path = base + ".iso", hdd = base + ".img";
+    std::vector<uint8_t> floppy;
+    ASSERT_TRUE(WriteTestFile(iso_path, BuildWin98TestIso(true, &floppy)));
+    ASSERT_TRUE(CreateZeroImage(hdd, 200));
+
+    KioskPrecopyProgress last;
+    int calls = 0;
+    const KioskPrecopyResult r = KioskPrepareWin9xDisk(
+        iso_path, hdd, [&](const KioskPrecopyProgress& p) { ++calls; last = p; return true; });
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ("WIN98", r.source_folder);
+    EXPECT_EQ(3u, r.files_copied);
+    EXPECT_EQ(3000u + 5000u + 10u, r.bytes_copied);
+    EXPECT_GE(calls, 4);
+    EXPECT_EQ(3u, last.files_done);
+
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(hdd, false, &err)) << err;
+    EXPECT_EQ(FilesystemType::FAT16, vol.GetFilesystemType()) << "the DOS boot code needs FAT16";
+    std::vector<FatDirEntry> root;
+    ASSERT_TRUE(vol.ListDirectoryCluster(0, root));
+    ASSERT_FALSE(root.empty());
+    EXPECT_EQ("IO.SYS", root[0].short_name) << "IO.SYS is the first root entry";
+    EXPECT_EQ(2u, root[0].first_cluster) << "and the first data cluster";
+
+    FatDirEntry e;
+    std::vector<uint8_t> data;
+    ASSERT_TRUE(vol.FindPath("C:\\IO.SYS", e));
+    ASSERT_TRUE(vol.ReadFile(e, data));
+    EXPECT_EQ(PatternBytes(9000, 1), data);
+    ASSERT_TRUE(vol.FindPath("COMMAND.COM", e));
+    EXPECT_FALSE(vol.PathExists("CONFIG.SYS")) << "the floppy's own CONFIG.SYS is not copied";
+    ASSERT_TRUE(vol.FindPath("AUTOEXEC.BAT", e));
+    ASSERT_TRUE(vol.ReadFile(e, data));
+    EXPECT_EQ(KioskBuildWin9xSetupAutoexec(), std::string(data.begin(), data.end()));
+    EXPECT_NE(std::string::npos, KioskBuildWin9xSetupAutoexec().find("SETUP.EXE"));
+
+    ASSERT_TRUE(vol.FindPath("WIN9X\\SETUP.EXE", e));
+    ASSERT_TRUE(vol.ReadFile(e, data));
+    EXPECT_EQ(PatternBytes(3000, 11), data);
+    ASSERT_TRUE(vol.FindPath("WIN9X\\BASE4.CAB", e));
+    ASSERT_TRUE(vol.ReadFile(e, data));
+    EXPECT_EQ(PatternBytes(5000, 12), data);
+    ASSERT_TRUE(vol.FindPath("WIN9X\\SUB\\X.INF", e)) << "the folder tree is preserved";
+    vol.Close();
+
+    // The volume boot sector carries the CD's boot code and our BPB
+    uint8_t vbr[512];
+    std::FILE* f = KioskHost::OpenFile(hdd.c_str(), "rb");
+    ASSERT_NE(nullptr, f);
+    ASSERT_EQ(0, std::fseek(f, 63 * 512, SEEK_SET));
+    ASSERT_EQ(512u, std::fread(vbr, 1, 512, f));
+    std::fclose(f);
+    EXPECT_EQ(0, std::memcmp(vbr + 62, floppy.data() + 62, 448));
+    EXPECT_EQ(0x80, vbr[36]) << "physical drive number of a hard disk";
+    EXPECT_EQ(0, std::memcmp(vbr + 54, "FAT16   ", 8));
+    EXPECT_EQ(0x55, vbr[510]);
+
+    KioskTestRemove(iso_path);
+    KioskTestRemove(hdd);
+}
+
+TEST(KioskWin9xPrecopyTest, ACdWithoutSetupFilesLeavesTheDiskUntouched) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_bad";
+    const std::string iso_path = base + ".iso", hdd = base + ".img";
+    ASSERT_TRUE(WriteTestFile(iso_path, BuildWin98TestIso(false)));
+    ASSERT_TRUE(CreateZeroImage(hdd, 50));
+    const KioskPrecopyResult r = KioskPrepareWin9xDisk(iso_path, hdd);
+    EXPECT_FALSE(r.ok);
+    EXPECT_FALSE(r.error.empty());
+    uint8_t sec[512];
+    std::FILE* f = KioskHost::OpenFile(hdd.c_str(), "rb");
+    ASSERT_NE(nullptr, f);
+    ASSERT_EQ(512u, std::fread(sec, 1, 512, f));
+    std::fclose(f);
+    for (int i = 0; i < 512; ++i) ASSERT_EQ(0, sec[i]) << "byte " << i;
+    KioskTestRemove(iso_path);
+    KioskTestRemove(hdd);
+}
+
+TEST(KioskWin9xPrecopyTest, CancellingTheCopyCommitsNothingMoreThanTheFormat) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_cancel";
+    const std::string iso_path = base + ".iso", hdd = base + ".img";
+    ASSERT_TRUE(WriteTestFile(iso_path, BuildWin98TestIso(true)));
+    ASSERT_TRUE(CreateZeroImage(hdd, 50));
+    const KioskPrecopyResult r = KioskPrepareWin9xDisk(
+        iso_path, hdd, [](const KioskPrecopyProgress& p) { return p.files_done < 1; });
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ("Cancelled", r.error);
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(hdd, false, &err)) << err;
+    EXPECT_FALSE(vol.PathExists("WIN9X\\SETUP.EXE"));
+    EXPECT_FALSE(vol.PathExists("IO.SYS"));
+    vol.Close();
+    KioskTestRemove(iso_path);
+    KioskTestRemove(hdd);
+}
+
+TEST(KioskWin9xPrecopyTest, OnlyThePrecopyStrategyWithACdChoosesThePrecopyPath) {
+    EXPECT_EQ(KioskInstallPath::WIN9X_PRECOPY, KioskChooseInstallPath("WIN9X_CAB_PRECOPY", true));
+    EXPECT_EQ(KioskInstallPath::BOOT_INSTALLER_MEDIA, KioskChooseInstallPath("WIN9X_CAB_PRECOPY", false));
+    EXPECT_EQ(KioskInstallPath::BOOT_INSTALLER_MEDIA, KioskChooseInstallPath("BOOTABLE_CD", true));
+    EXPECT_EQ(KioskInstallPath::BOOT_INSTALLER_MEDIA, KioskChooseInstallPath("FLOPPY_SEQUENCE", true));
+    EXPECT_EQ(KioskInstallPath::BOOT_INSTALLER_MEDIA, KioskChooseInstallPath("", true));
+}
+
+TEST(KioskWin9xPrecopyTest, BiosGeometryFollowsInt13TranslationAbove504Mb) {
+    uint32_t h = 0, s = 0;
+    KioskBiosGeometryForImage(1024ULL * 16 * 63, h, s);
+    EXPECT_EQ(16u, h);
+    EXPECT_EQ(63u, s);
+    KioskBiosGeometryForImage(64ULL * 2048, h, s);
+    EXPECT_EQ(16u, h);
+    KioskBiosGeometryForImage(2080ULL * 16 * 63, h, s);
+    EXPECT_EQ(64u, h);
+    KioskBiosGeometryForImage(1040ULL * 16 * 63, h, s);
+    EXPECT_EQ(32u, h);
+    KioskBiosGeometryForImage(2040ULL * 2048, h, s);
+    EXPECT_EQ(128u, h);
+    EXPECT_EQ(63u, s);
+}
+
+TEST(KioskWin9xPrecopyTest, PreparedLargeDiskCarriesTheBiosHeadsInItsBpb) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_geo";
+    const std::string iso_path = base + ".iso", hdd = base + ".img";
+    ASSERT_TRUE(WriteTestFile(iso_path, BuildWin98TestIso(true)));
+    ASSERT_TRUE(CreateZeroImage(hdd, 1024));
+    const KioskPrecopyResult r = KioskPrepareWin9xDisk(iso_path, hdd);
+    ASSERT_TRUE(r.ok) << r.error;
+    uint8_t vbr[512];
+    std::FILE* f = KioskHost::OpenFile(hdd.c_str(), "rb");
+    ASSERT_NE(nullptr, f);
+    ASSERT_EQ(0, std::fseek(f, 63L * 512L, SEEK_SET));
+    ASSERT_EQ(sizeof(vbr), std::fread(vbr, 1, sizeof(vbr), f));
+    std::fclose(f);
+    EXPECT_EQ(63u, static_cast<unsigned>(vbr[0x18] | (vbr[0x19] << 8)));
+    EXPECT_EQ(64u, static_cast<unsigned>(vbr[0x1A] | (vbr[0x1B] << 8)));
+    KioskTestRemove(iso_path);
+    KioskTestRemove(hdd);
 }
 
 #endif // defined(C_DEBUG) && defined(C_KIOSK)
