@@ -2644,6 +2644,39 @@ bool KioskFatVolume::WriteFileReplacing(uint32_t parent_dir, const std::string& 
     return true;
 }
 
+bool KioskFatVolume::RemoveFile(uint32_t parent_dir, const std::string& name, std::string& out_error) {
+    if (!IsWritable()) {
+        out_error = "Volume is not writable";
+        return false;
+    }
+    FatDirEntry entry;
+    if (!FindInDirectory(parent_dir, name, entry)) return true; // Already absent
+    if (entry.is_directory) {
+        out_error = "Cannot delete a directory as a file: " + name;
+        return false;
+    }
+    std::vector<uint32_t> chain;
+    if (entry.first_cluster >= 2 && !CollectChain(entry.first_cluster, chain)) {
+        out_error = "File has a corrupt cluster chain: " + name;
+        return false;
+    }
+    uint8_t sec[kSector];
+    if (!ReadSector(entry.entry_lba, sec)) {
+        out_error = "Failed to read directory entry of " + name;
+        return false;
+    }
+    sec[entry.entry_offset] = 0xE5; // Deleted. Any long-name entries before it no longer match a short entry
+    if (!StageSector(entry.entry_lba, sec)) {
+        out_error = "Failed to stage directory entry of " + name;
+        return false;
+    }
+    if (!chain.empty() && !FreeChain(chain)) {
+        out_error = "Failed to free the clusters of " + name;
+        return false;
+    }
+    return true;
+}
+
 bool KioskFatVolume::StageFsInfoUpdate() {
     if (m_fs_type != FilesystemType::FAT32 || m_fsinfo_sector == 0) return true;
     const uint64_t lba = static_cast<uint64_t>(m_part_lba) + m_fsinfo_sector;

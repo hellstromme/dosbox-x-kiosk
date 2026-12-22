@@ -296,6 +296,10 @@ public:
     bool WriteFileReplacing(uint32_t parent_dir, const std::string& name, const std::vector<uint8_t>& data,
                             std::string& out_error);
 
+    // Deletes a file (named RemoveFile: DeleteFile is a Win32 macro; no-op when absent): frees its clusters and marks its short entry deleted.
+    // Refuses a directory.
+    bool RemoveFile(uint32_t parent_dir, const std::string& name, std::string& out_error);
+
     bool HasPendingChanges() const { return !m_dirty.empty(); }
     bool Commit(std::string* out_error = nullptr);
     void DiscardChanges();

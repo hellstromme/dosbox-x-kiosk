@@ -5,6 +5,7 @@
 #include "win9x_precopy.h"
 #include "fat_volume.h"
 #include "../kiosk_host.h"
+#include "logging.h"
 
 #include <algorithm>
 #include <cctype>
@@ -599,6 +600,31 @@ std::string KioskBuildWin9xSetupAutoexec(const std::string& folder) {
            "CD \\" + folder + "\r\n"
            "SETUP.EXE /is /nm\r\n"
            ":DONE\r\n";
+}
+
+const char* const kWin9xSetupDoneMarker = "\\WINDOWS\\SYSTEM.1ST";
+
+KioskSetupRetry KioskWin9xRetryInterruptedSetup(const std::string& hdd_image_path) {
+    if (hdd_image_path.empty()) return KioskSetupRetry::NOT_APPLICABLE;
+    std::string ext = hdd_image_path.size() >= 4 ? hdd_image_path.substr(hdd_image_path.size() - 4) : "";
+    for (size_t i = 0; i < ext.size(); ++i) ext[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(ext[i])));
+    if (ext == ".VHD") return KioskSetupRetry::NOT_APPLICABLE; // The kiosk FAT writer never modifies VHDs
+    KioskFatVolume volume;
+    std::string err;
+    if (!volume.OpenImageFile(hdd_image_path, /*writable=*/true, &err)) {
+        LOG_MSG("KIOSK: Win9x Setup check skipped: %s", err.c_str());
+        return KioskSetupRetry::FAILED;
+    }
+    FatDirEntry entry;
+    if (!volume.FindPath("\\SETUPRAN.TAG", entry) || entry.is_directory) return KioskSetupRetry::NOT_APPLICABLE;
+    if (volume.FindPath(kWin9xSetupDoneMarker, entry)) return KioskSetupRetry::FINISHED;
+    if (!volume.RemoveFile(KioskFatVolume::kRootDir, "SETUPRAN.TAG", err) || !volume.Commit(&err)) {
+        volume.DiscardChanges();
+        LOG_MSG("KIOSK: Could not re-arm an interrupted Windows Setup: %s", err.c_str());
+        return KioskSetupRetry::FAILED;
+    }
+    LOG_MSG("KIOSK: Windows Setup did not finish on '%s'; it will run again.", hdd_image_path.c_str());
+    return KioskSetupRetry::RETRY_ARMED;
 }
 
 // ----------------------------------------------------------------------------

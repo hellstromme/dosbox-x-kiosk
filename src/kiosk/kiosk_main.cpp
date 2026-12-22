@@ -14,6 +14,7 @@
 #include "machine/config_synthesizer.h"
 #include "machine/boot_injector.h"
 #include "fs/fat_volume.h"
+#include "fs/win9x_precopy.h"
 #include "services/job_worker.h"
 #include "services/library_service.h"
 #include "emu_bridge/kiosk_media_bridge.h"
@@ -969,6 +970,13 @@ bool KioskManager::SynthesizeAndPrepareLaunch(std::string& out_synthesized_conf)
             KioskNotices::PostNow("Disk image is busy (an import may be running). Try again shortly.", 4.0f);
             TryTransition(KioskState::STATE_SHELL_INTERACTIVE);
             return false;
+        }
+
+        // A Windows 9x Setup that was cancelled or cut short is run again from the prepared disk.
+        // This is a new session, not one of Setup's own restarts, so the tag that stops those from
+        // looping can go when Setup never finished.
+        if (hdd_file_exists && item_ptr == nullptr) {
+            KioskWin9xRetryInterruptedSetup(machine.primary_hdd_path);
         }
 
         if (!machine.os_installed && item_ptr == nullptr && has_installer_media && hdd_file_exists) {
