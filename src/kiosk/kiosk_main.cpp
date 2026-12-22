@@ -875,6 +875,11 @@ bool KioskManager::SynthesizeAndPrepareLaunch(std::string& out_synthesized_conf)
         ctx = m_launch_ctx;
         base_conf = m_base_conf_path;
     }
+    if (base_conf.empty()) {
+        // Settings > Display may have created the data folder's own file since startup
+        const std::string own = KioskHost::GetDefaultBaseConfPath();
+        if (!own.empty() && KioskHost::FileExists(own)) base_conf = own;
+    }
 
     KioskDatabase& db = m_ctx.db;
     MachineRecord machine;
