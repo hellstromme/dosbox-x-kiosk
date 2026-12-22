@@ -54,9 +54,11 @@ public:
     // The El Torito default boot image when it is a floppy disk image (Windows 95/98 CDs)
     bool ReadElToritoFloppyImage(std::vector<uint8_t>& out_image, std::string* out_error = nullptr) const;
 
+    // The entries of one directory extent, for a caller that already resolved the entry
+    bool ListExtent(uint32_t lba, uint32_t size, std::vector<KioskIsoEntry>& out_entries) const;
+
 private:
     bool ReadBlock(uint32_t lba, uint32_t blocks, uint8_t* out) const;
-    bool ListExtent(uint32_t lba, uint32_t size, std::vector<KioskIsoEntry>& out_entries) const;
 
     std::FILE* m_file = nullptr;
     uint32_t m_sector_bytes = 2048;  // 2048 cooked, 2352 raw MODE1

@@ -14579,7 +14579,7 @@ std::vector<uint8_t> BuildWin98TestIso(bool with_setup, std::vector<uint8_t>* ou
 }
 
 bool WriteTestFile(const std::string& path, const std::vector<uint8_t>& bytes) {
-    std::FILE* f = std::fopen(path.c_str(), "wb");
+    std::FILE* f = KioskHost::OpenFile(path.c_str(), "wb");
     if (!f) return false;
     const bool ok = bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
     std::fclose(f);
@@ -14588,7 +14588,7 @@ bool WriteTestFile(const std::string& path, const std::vector<uint8_t>& bytes) {
 
 // Zero-filled (sparse where the OS allows) disk image of size_mb megabytes
 bool CreateZeroImage(const std::string& path, uint64_t size_mb) {
-    std::FILE* f = std::fopen(path.c_str(), "wb");
+    std::FILE* f = KioskHost::OpenFile(path.c_str(), "wb");
     if (!f) return false;
     const std::vector<uint8_t> chunk(1024 * 1024, 0);
     bool ok = true;
@@ -14623,7 +14623,7 @@ TEST(KioskWin9xPrecopyTest, IsoReaderListsFindsAndReadsFiles) {
     std::string folder;
     ASSERT_TRUE(KioskFindWin9xSetupFolder(iso, folder));
     EXPECT_EQ("WIN98", folder);
-    std::remove(path.c_str());
+    KioskTestRemove(path);
 }
 
 TEST(KioskWin9xPrecopyTest, SetupFolderNeedsSetupExeAndCabs) {
@@ -14633,7 +14633,7 @@ TEST(KioskWin9xPrecopyTest, SetupFolderNeedsSetupExeAndCabs) {
     ASSERT_TRUE(iso.Open(path));
     std::string folder;
     EXPECT_FALSE(KioskFindWin9xSetupFolder(iso, folder));
-    std::remove(path.c_str());
+    KioskTestRemove(path);
 }
 
 TEST(KioskWin9xPrecopyTest, ProbeAcceptsABootableCdAndExplainsWhyNotOtherwise) {
@@ -14651,7 +14651,7 @@ TEST(KioskWin9xPrecopyTest, ProbeAcceptsABootableCdAndExplainsWhyNotOtherwise) {
     why.clear();
     EXPECT_FALSE(KioskProbeWin9xPrecopy(path, why));
     EXPECT_NE(std::string::npos, why.find("bootable"));
-    std::remove(path.c_str());
+    KioskTestRemove(path);
 }
 
 TEST(KioskWin9xPrecopyTest, MalformedBootFloppyAndBadGeometryAreRefused) {
@@ -14672,8 +14672,8 @@ TEST(KioskWin9xPrecopyTest, MalformedBootFloppyAndBadGeometryAreRefused) {
     opt.heads = 16;
     opt.sectors_per_track = 64;
     EXPECT_FALSE(KioskFormatPartitionedFatImage(base + ".img", opt, why));
-    std::remove((base + ".iso").c_str());
-    std::remove((base + ".img").c_str());
+    KioskTestRemove(base + ".iso");
+    KioskTestRemove(base + ".img");
 }
 
 TEST(KioskWin9xPrecopyTest, AutoexecFollowsTheSetupFolder) {
@@ -14701,7 +14701,7 @@ TEST(KioskWin9xPrecopyTest, IsoReaderRefusesNonIso) {
     std::string err;
     EXPECT_FALSE(iso.Open(path, &err));
     EXPECT_FALSE(err.empty());
-    std::remove(path.c_str());
+    KioskTestRemove(path);
 }
 
 TEST(KioskWin9xPrecopyTest, FormattedImageMountsAsFat16OrFat32WithAnActivePartition) {
@@ -14724,14 +14724,14 @@ TEST(KioskWin9xPrecopyTest, FormattedImageMountsAsFat16OrFat32WithAnActivePartit
         vol.Close();
 
         uint8_t mbr[512];
-        std::FILE* f = std::fopen(path.c_str(), "rb");
+        std::FILE* f = KioskHost::OpenFile(path.c_str(), "rb");
         ASSERT_NE(nullptr, f);
         ASSERT_EQ(512u, std::fread(mbr, 1, 512, f));
         std::fclose(f);
         EXPECT_EQ(0x55, mbr[510]);
         EXPECT_EQ(0xAA, mbr[511]);
         EXPECT_EQ(0x80, mbr[446]) << "the partition is active";
-        std::remove(path.c_str());
+        KioskTestRemove(path);
     }
 }
 
@@ -14792,7 +14792,7 @@ TEST(KioskWin9xPrecopyTest, PreparedDiskHoldsBootFilesAutoexecAndTheSetupTree) {
 
     // The volume boot sector carries the CD's boot code and our BPB
     uint8_t vbr[512];
-    std::FILE* f = std::fopen(hdd.c_str(), "rb");
+    std::FILE* f = KioskHost::OpenFile(hdd.c_str(), "rb");
     ASSERT_NE(nullptr, f);
     ASSERT_EQ(0, std::fseek(f, 63 * 512, SEEK_SET));
     ASSERT_EQ(512u, std::fread(vbr, 1, 512, f));
@@ -14802,8 +14802,8 @@ TEST(KioskWin9xPrecopyTest, PreparedDiskHoldsBootFilesAutoexecAndTheSetupTree) {
     EXPECT_EQ(0, std::memcmp(vbr + 54, "FAT16   ", 8));
     EXPECT_EQ(0x55, vbr[510]);
 
-    std::remove(iso_path.c_str());
-    std::remove(hdd.c_str());
+    KioskTestRemove(iso_path);
+    KioskTestRemove(hdd);
 }
 
 TEST(KioskWin9xPrecopyTest, ACdWithoutSetupFilesLeavesTheDiskUntouched) {
@@ -14815,13 +14815,13 @@ TEST(KioskWin9xPrecopyTest, ACdWithoutSetupFilesLeavesTheDiskUntouched) {
     EXPECT_FALSE(r.ok);
     EXPECT_FALSE(r.error.empty());
     uint8_t sec[512];
-    std::FILE* f = std::fopen(hdd.c_str(), "rb");
+    std::FILE* f = KioskHost::OpenFile(hdd.c_str(), "rb");
     ASSERT_NE(nullptr, f);
     ASSERT_EQ(512u, std::fread(sec, 1, 512, f));
     std::fclose(f);
     for (int i = 0; i < 512; ++i) ASSERT_EQ(0, sec[i]) << "byte " << i;
-    std::remove(iso_path.c_str());
-    std::remove(hdd.c_str());
+    KioskTestRemove(iso_path);
+    KioskTestRemove(hdd);
 }
 
 TEST(KioskWin9xPrecopyTest, CancellingTheCopyCommitsNothingMoreThanTheFormat) {
@@ -14839,8 +14839,8 @@ TEST(KioskWin9xPrecopyTest, CancellingTheCopyCommitsNothingMoreThanTheFormat) {
     EXPECT_FALSE(vol.PathExists("WIN9X\\SETUP.EXE"));
     EXPECT_FALSE(vol.PathExists("IO.SYS"));
     vol.Close();
-    std::remove(iso_path.c_str());
-    std::remove(hdd.c_str());
+    KioskTestRemove(iso_path);
+    KioskTestRemove(hdd);
 }
 
 TEST(KioskWin9xPrecopyTest, OnlyThePrecopyStrategyWithACdChoosesThePrecopyPath) {
@@ -14875,15 +14875,15 @@ TEST(KioskWin9xPrecopyTest, PreparedLargeDiskCarriesTheBiosHeadsInItsBpb) {
     const KioskPrecopyResult r = KioskPrepareWin9xDisk(iso_path, hdd);
     ASSERT_TRUE(r.ok) << r.error;
     uint8_t vbr[512];
-    std::FILE* f = std::fopen(hdd.c_str(), "rb");
+    std::FILE* f = KioskHost::OpenFile(hdd.c_str(), "rb");
     ASSERT_NE(nullptr, f);
     ASSERT_EQ(0, std::fseek(f, 63L * 512L, SEEK_SET));
     ASSERT_EQ(sizeof(vbr), std::fread(vbr, 1, sizeof(vbr), f));
     std::fclose(f);
     EXPECT_EQ(63u, static_cast<unsigned>(vbr[0x18] | (vbr[0x19] << 8)));
     EXPECT_EQ(64u, static_cast<unsigned>(vbr[0x1A] | (vbr[0x1B] << 8)));
-    std::remove(iso_path.c_str());
-    std::remove(hdd.c_str());
+    KioskTestRemove(iso_path);
+    KioskTestRemove(hdd);
 }
 
 #endif // defined(C_DEBUG) && defined(C_KIOSK)

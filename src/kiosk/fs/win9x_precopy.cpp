@@ -310,7 +310,7 @@ bool KioskFindWin9xSetupFolder(const KioskIso9660Reader& iso, std::string& out_f
     for (size_t i = 0; i < root.size(); ++i) {
         if (!root[i].is_directory) continue;
         std::vector<KioskIsoEntry> inner;
-        if (!iso.ListDirectory(root[i].name, inner)) continue;
+        if (!iso.ListExtent(root[i].lba, root[i].size, inner)) continue; // The resolved extent: no root re-parse
         bool has_setup = false, has_cab = false;
         for (size_t j = 0; j < inner.size(); ++j) {
             if (inner[j].is_directory) continue;
@@ -665,13 +665,13 @@ KioskPrecopyResult KioskWin9xPrecopy(const std::string& iso_path, const std::str
         }
     }
     uint32_t target_dir = 0;
-    if (!vol.EnsureDirectoryPath(target_folder, false, target_dir, err)) {
+    if (!vol.EnsureDirectoryPath(target_folder, true, target_dir, err)) {
         result.error = "Cannot create C:\\" + target_folder + ": " + err;
         return result;
     }
     for (size_t i = 0; i < dirs.size(); ++i) {
         uint32_t ignored = 0;
-        if (!vol.EnsureDirectoryPath(target_folder + "/" + dirs[i], false, ignored, err)) {
+        if (!vol.EnsureDirectoryPath(target_folder + "/" + dirs[i], true, ignored, err)) {
             result.error = "Cannot create C:\\" + target_folder + "\\" + dirs[i] + ": " + err;
             return result;
         }
@@ -696,8 +696,8 @@ KioskPrecopyResult KioskWin9xPrecopy(const std::string& iso_path, const std::str
             leaf = rel.substr(slash + 1);
         }
         uint32_t parent = 0;
-        if (!vol.EnsureDirectoryPath(parent_path, false, parent, err) ||
-            !vol.AddFile(parent, leaf, data, false, err)) {
+        if (!vol.EnsureDirectoryPath(parent_path, true, parent, err) ||
+            !vol.AddFile(parent, leaf, data, true, err)) {
             result.error = "Cannot copy " + rel + " to the hard disk: " + err;
             return result;
         }
