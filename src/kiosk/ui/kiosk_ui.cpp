@@ -27,6 +27,7 @@
 #include "SDL.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1076,19 +1077,27 @@ void KioskUI::RenderDisplaySettings() {
     if (ImGui::Button("Apply Display Settings", ImVec2(230.0f, 32.0f))) {
         std::string text;
         bool read_ok = true;
+        bool missing = false;
         if (std::FILE* f = KioskHost::OpenFile(conf_path, "r")) {
             char buf[4096];
             size_t n = 0;
             while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
             read_ok = (std::ferror(f) == 0);
             std::fclose(f);
-        } else if (KioskHost::FileExists(conf_path)) {
-            read_ok = false; // Exists but cannot be opened: never replace it with defaults
+        } else {
+            missing = true;
+#ifndef _WIN32
+            struct stat cst;
+            // Only a confirmed absence (not a link or a path we cannot see into) means "no file yet"
+            if (lstat(conf_path.c_str(), &cst) == 0 || errno != ENOENT) { missing = false; read_ok = false; }
+#else
+            if (KioskHost::FileExists(conf_path)) { missing = false; read_ok = false; }
+#endif
         }
         if (!read_ok) {
             ShowToast("Could not read the existing display settings; nothing was changed.", 5.0f);
         } else {
-        if (text.empty()) text = ConfigSynthesizer::GetInstance().GetDefaultBaseConfig(); // No file yet
+        if (missing) text = ConfigSynthesizer::GetInstance().GetDefaultBaseConfig(); // No file yet
         text = ConfigSynthesizer::SetConfValue(text, "sdl", "output", kScalingValues[scaling_idx]);
         text = ConfigSynthesizer::SetConfValue(text, "render", "glshader", kShaderValues[shader_idx]);
         text = ConfigSynthesizer::SetConfValue(text, "render", "aspect", kAspectValues[aspect_idx]);
