@@ -14836,7 +14836,7 @@ TEST(KioskWin9xPrecopyTest, PreparedDiskHoldsBootFilesAutoexecAndTheSetupTree) {
 
 namespace {
 // A prepared Win9x disk (as the wizard leaves it) with the files the test asks for added to C:
-std::string PrepareDiskForSetupRetry(const std::string& base, bool tag, bool copied) {
+std::string PrepareDiskForSetupRetry(const std::string& base, bool tag, bool copied, const char* cab = "WIN95_02.CAB") {
     const std::string iso_path = base + ".iso", hdd = base + ".img";
     std::vector<uint8_t> floppy;
     if (!WriteTestFile(iso_path, BuildWin98TestIso(true, &floppy)) || !CreateZeroImage(hdd, 200)) return "";
@@ -14845,6 +14845,9 @@ std::string PrepareDiskForSetupRetry(const std::string& base, bool tag, bool cop
     std::string err;
     if (!vol.OpenImageFile(hdd, true, &err)) return "";
     const std::vector<uint8_t> text(8, 'x');
+    uint32_t setup_dir = 0;
+    if (!vol.EnsureDirectoryPath("\\WIN9X", false, setup_dir, err) ||
+        !vol.AddFile(setup_dir, cab, std::vector<uint8_t>(8, 'c'), false, err)) return "";
     if (tag && !vol.AddFile(KioskFatVolume::kRootDir, "SETUPRAN.TAG", text, false, err)) return "";
     if (copied) {
         if (!vol.AddFile(KioskFatVolume::kRootDir, "SYSTEM.1ST", text, false, err)) return "";
@@ -14877,6 +14880,20 @@ TEST(KioskWin9xPrecopyTest, SetupPastItsFileCopyKeepsItsTag) {
     const std::string hdd = PrepareDiskForSetupRetry(base, true, true);
     ASSERT_FALSE(hdd.empty());
     EXPECT_EQ(KioskSetupRetry::FINISHED, KioskWin9xRetryInterruptedSetup(hdd));
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(hdd, false, &err)) << err;
+    EXPECT_TRUE(vol.PathExists("SETUPRAN.TAG"));
+    vol.Close();
+    KioskTestRemove(base + ".iso");
+    KioskTestRemove(hdd);
+}
+
+TEST(KioskWin9xPrecopyTest, Windows98DiskKeepsItsTagBecauseItsMarkerIsUnchecked) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_retry4";
+    const std::string hdd = PrepareDiskForSetupRetry(base, true, false, "WIN98_21.CAB");
+    ASSERT_FALSE(hdd.empty());
+    EXPECT_EQ(KioskSetupRetry::NOT_APPLICABLE, KioskWin9xRetryInterruptedSetup(hdd));
     KioskFatVolume vol;
     std::string err;
     ASSERT_TRUE(vol.OpenImageFile(hdd, false, &err)) << err;

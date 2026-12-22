@@ -124,7 +124,7 @@ std::string KioskBuildWin9xSetupAutoexec(const std::string& folder = kWin9xSetup
 extern const char* const kWin9xSetupCopiedMarker;
 
 enum class KioskSetupRetry {
-    NOT_APPLICABLE, // No SETUPRAN.TAG: not a pre-copy disk, or Setup never started
+    NOT_APPLICABLE, // No SETUPRAN.TAG (not a pre-copy disk, or Setup never started), or not a Windows 95 disk
     FINISHED,       // The tag is there and Setup got past its file copy: Windows continues it itself
     RETRY_ARMED,    // Setup never got past its file copy: the tag has been removed
     FAILED          // The disk could not be read or written; it is left as it was

@@ -617,6 +617,24 @@ KioskSetupRetry KioskWin9xRetryInterruptedSetup(const std::string& hdd_image_pat
     }
     FatDirEntry entry;
     if (!volume.FindPath("\\SETUPRAN.TAG", entry) || entry.is_directory) return KioskSetupRetry::NOT_APPLICABLE;
+    // The marker is proven on Windows 95 only (Win98 SE has not been checked): a Windows 98 disk is
+    // left as it is, since reading a missing marker wrongly would run Setup over a working Windows.
+    // The copied setup tree tells them apart: Win95 media carries WIN95_*.CAB, Win98 WIN98_*.CAB.
+    bool is_win95 = false;
+    FatDirEntry setup_dir;
+    std::vector<FatDirEntry> setup_files;
+    if (volume.FindPath(std::string("\\") + kWin9xSetupTargetFolder, setup_dir) && setup_dir.is_directory &&
+        volume.ListDirectory(&setup_dir, setup_files)) {
+        for (size_t i = 0; i < setup_files.size(); ++i) {
+            const std::string& n = setup_files[i].short_name;
+            if (!setup_files[i].is_directory && n.size() > 4 && n.compare(0, 6, "WIN95_") == 0 &&
+                n.compare(n.size() - 4, 4, ".CAB") == 0) {
+                is_win95 = true;
+                break;
+            }
+        }
+    }
+    if (!is_win95) return KioskSetupRetry::NOT_APPLICABLE;
     if (volume.FindPath(kWin9xSetupCopiedMarker, entry)) return KioskSetupRetry::FINISHED;
     if (!volume.RemoveFile(KioskFatVolume::kRootDir, "SETUPRAN.TAG", err) || !volume.Commit(&err)) {
         volume.DiscardChanges();
