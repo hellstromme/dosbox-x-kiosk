@@ -37,11 +37,12 @@ if command -v amixer >/dev/null 2>&1; then
     for card_dir in /proc/asound/card[0-9]*; do
         [ -d "$card_dir" ] || continue
         n="${card_dir#/proc/asound/card}"
-        amixer -c "$n" scontrols 2>/dev/null | sed -n "s/^Simple mixer control '\(.*\)',[0-9]*$/\1/p" |
-        while read -r ctl; do
+        amixer -c "$n" scontrols 2>/dev/null | sed -n "s/^Simple mixer control '\(.*\)',\([0-9]*\)$/\1|\2/p" |
+        while read -r entry; do
+            ctl="${entry%|*}"; idx="${entry##*|}"
             case "$ctl" in
                 Master|Speaker|Headphone|PCM|Front|"Line Out"|Surround|Center|LFE|Side|Digital|"Master Mono"|"Speaker Front"|"Headphone Front")
-                    amixer -c "$n" -q sset "$ctl" 100% unmute >> "$LOG" 2>&1 || true ;;
+                    amixer -c "$n" -q sset "$ctl,$idx" 100% unmute >> "$LOG" 2>&1 || true ;;
             esac
         done
         amixer -c "$n" -q sset "Auto-Mute Mode" Enabled >> "$LOG" 2>&1 || true

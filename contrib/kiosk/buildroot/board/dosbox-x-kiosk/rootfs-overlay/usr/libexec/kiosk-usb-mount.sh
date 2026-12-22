@@ -67,8 +67,6 @@ case "$ACTION" in
             ext2|ext3|ext4|btrfs|xfs)
                 if mount -o rw,noexec,nosuid,nodev "$DEVNODE" "$MOUNT_POINT" 2>>"$LOG"; then
                     MOUNTED=1
-                    # These filesystems keep Unix owners: let the kiosk user write to a root-owned top level
-                    chown "${KIOSK_UID}:${KIOSK_GID}" "$MOUNT_POINT" 2>/dev/null || true
                 fi
                 ;;
             *)

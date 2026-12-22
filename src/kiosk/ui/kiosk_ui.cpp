@@ -32,6 +32,9 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 extern bool Kiosk_IsPreBootFullscreen(void);
 extern void Kiosk_TogglePreBootFullscreen(void);
@@ -1070,12 +1073,19 @@ void KioskUI::RenderDisplaySettings() {
     ImGui::Combo("Picture shape##DispAspect", &aspect_idx, kAspectLabels, 2);
     if (ImGui::Button("Apply Display Settings", ImVec2(230.0f, 32.0f))) {
         std::string text;
+        bool read_ok = true;
         if (std::FILE* f = KioskHost::OpenFile(conf_path, "r")) {
             char buf[4096];
             size_t n = 0;
             while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+            read_ok = (std::ferror(f) == 0);
             std::fclose(f);
+        } else if (KioskHost::FileExists(conf_path)) {
+            read_ok = false; // Exists but cannot be opened: never replace it with defaults
         }
+        if (!read_ok) {
+            ShowToast("Could not read the existing display settings; nothing was changed.", 5.0f);
+        } else {
         if (text.empty()) text = ConfigSynthesizer::GetInstance().GetDefaultBaseConfig(); // No file yet
         text = ConfigSynthesizer::SetConfValue(text, "sdl", "output", kScalingValues[scaling_idx]);
         text = ConfigSynthesizer::SetConfValue(text, "render", "glshader", kShaderValues[shader_idx]);
@@ -1094,6 +1104,7 @@ void KioskUI::RenderDisplaySettings() {
                               "; the rest from the next game."
                         : "Could not save the display settings (is the data partition read-only?).",
                   5.0f);
+        }
     }
     ImGui::PushStyleColor(ImGuiCol_Text, m_theme.text_muted);
     ImGui::TextWrapped("%s %s. Whole-number scaling keeps every pixel square but leaves borders on "
@@ -1107,6 +1118,12 @@ namespace {
 bool CopyHostFile(const std::string& from, const std::string& to) {
     std::FILE* in = KioskHost::OpenFile(from, "rb");
     if (in == nullptr) return false;
+#ifndef _WIN32
+    {   // Never write through a link on the stick (it could point at the kiosk's own files)
+        struct stat st;
+        if (lstat(to.c_str(), &st) == 0 && !S_ISREG(st.st_mode)) { std::fclose(in); return false; }
+    }
+#endif
     std::FILE* out = KioskHost::OpenFile(to, "wb");
     if (out == nullptr) { std::fclose(in); return false; }
     char buf[8192];
@@ -1115,8 +1132,11 @@ bool CopyHostFile(const std::string& from, const std::string& to) {
     while ((n = std::fread(buf, 1, sizeof(buf), in)) > 0) {
         if (std::fwrite(buf, 1, n, out) != n) { ok = false; break; }
     }
+    if (std::ferror(in) != 0) ok = false;
     std::fclose(in);
-    return (std::fclose(out) == 0) && ok;
+    const bool closed = (std::fclose(out) == 0);
+    if (!ok || !closed) { KioskHost::RemoveFile(to); return false; }
+    return true;
 }
 } // anonymous namespace
 
@@ -1163,6 +1183,15 @@ void KioskUI::RenderDiagnosticsSettings() {
         } else {
             const std::string dir = KioskHost::JoinPath(volumes[sel].mount_path, "kiosk-diagnostics");
             KioskHost::EnsureDirectoryRecursive(dir);
+#ifndef _WIN32
+            {   // The folder must be a real directory on the stick, not a link elsewhere
+                struct stat dst;
+                if (lstat(dir.c_str(), &dst) != 0 || !S_ISDIR(dst.st_mode)) {
+                    ShowToast("Could not create the kiosk-diagnostics folder on that stick.", 5.0f);
+                    return;
+                }
+            }
+#endif
             const std::string data = KioskHost::GetDataRootDir();
             int copied = 0;
             copied += CopyHostFile(KioskHost::JoinPath(KioskHost::JoinPath(data, "logs"), "current"),

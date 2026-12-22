@@ -124,8 +124,10 @@ std::string ConfLower(std::string s) {
 // If the line is "[name]" returns true and the lower-cased name
 bool ConfIsSectionLine(const std::string& line, std::string& name) {
     const std::string t = ConfTrim(line);
-    if (t.size() < 2 || t[0] != '[' || t[t.size() - 1] != ']') return false;
-    name = ConfLower(ConfTrim(t.substr(1, t.size() - 2)));
+    if (t.size() < 2 || t[0] != '[') return false;
+    const size_t close = t.find(']'); // DOSBox-X ends the name at the first ']'; trailing text is ignored
+    if (close == std::string::npos) return false;
+    name = ConfLower(ConfTrim(t.substr(1, close - 1)));
     return true;
 }
 // If the line is "key = value" for key, returns true and the trimmed value
@@ -134,7 +136,11 @@ bool ConfIsKeyLine(const std::string& line, const std::string& key_lower, std::s
     if (t.empty() || t[0] == '#' || t[0] == '%') return false;
     const size_t eq = t.find('=');
     if (eq == std::string::npos || ConfLower(ConfTrim(t.substr(0, eq))) != key_lower) return false;
-    if (value != nullptr) *value = ConfTrim(t.substr(eq + 1));
+    if (value != nullptr) {
+        std::string v = ConfTrim(t.substr(eq + 1));
+        if (v.size() >= 2 && (v[0] == '"' || v[0] == '\'') && v[v.size() - 1] == v[0]) v = v.substr(1, v.size() - 2);
+        *value = v;
+    }
     return true;
 }
 } // anonymous namespace
@@ -143,14 +149,14 @@ std::string ConfigSynthesizer::GetConfValue(const std::string& conf, const std::
     const std::string want_section = ConfLower(section);
     const std::string want_key = ConfLower(key);
     std::istringstream in(conf);
-    std::string line, cur;
+    std::string line, cur, result; // The last assignment wins, as in DOSBox-X
     while (std::getline(in, line)) {
         std::string name;
         if (ConfIsSectionLine(line, name)) { cur = name; continue; }
         std::string value;
-        if (cur == want_section && ConfIsKeyLine(line, want_key, &value)) return value;
+        if (cur == want_section && ConfIsKeyLine(line, want_key, &value)) result = value;
     }
-    return std::string();
+    return result;
 }
 
 std::string ConfigSynthesizer::SetConfValue(const std::string& conf, const std::string& section,
@@ -170,6 +176,7 @@ std::string ConfigSynthesizer::SetConfValue(const std::string& conf, const std::
     std::string cur;
     int section_end = -1; // Index after the section's last line (where a new key goes)
     bool replaced = false;
+    int last_key = -1; // The effective (last) assignment of the key
     for (size_t i = 0; i < lines.size(); ++i) {
         std::string name;
         if (ConfIsSectionLine(lines[i], name)) {
@@ -178,11 +185,12 @@ std::string ConfigSynthesizer::SetConfValue(const std::string& conf, const std::
             continue;
         }
         if (cur == want_section) {
-            if (!replaced && ConfIsKeyLine(lines[i], want_key, nullptr)) {
-                lines[i] = new_line;
-                replaced = true;
-            }
+            if (ConfIsKeyLine(lines[i], want_key, nullptr)) last_key = static_cast<int>(i);
         }
+    }
+    if (last_key >= 0) {
+        lines[static_cast<size_t>(last_key)] = new_line;
+        replaced = true;
     }
     if (!replaced) {
         if (cur == want_section && section_end < 0) section_end = static_cast<int>(lines.size());
