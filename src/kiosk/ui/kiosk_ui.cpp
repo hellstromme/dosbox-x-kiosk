@@ -382,6 +382,12 @@ void KioskUI::NewFrame() {
         const float previous_scale = m_ui_scale;
         ImGui_ImplSDL2_NewFrame(); // Sets DisplaySize (window pixels) and the framebuffer scale
         ApplyUiScale(io.DisplaySize, io.DisplayFramebufferScale);
+        if (KioskHost::IsFullscreenToggleDisabled()) {
+            // KMSDRM has no reliable hardware cursor under OpenGL (the pointer was invisible on the
+            // U330): draw our own in the UI and hide SDL's so there is never a second, offset one.
+            io.MouseDrawCursor = true;
+            SDL_ShowCursor(SDL_DISABLE);
+        }
         if (!SDL_GetRelativeMouseMode()) {
             SDL_Window* const mouse_focus = SDL_GetMouseFocus();
             int mouse_x = 0, mouse_y = 0;
