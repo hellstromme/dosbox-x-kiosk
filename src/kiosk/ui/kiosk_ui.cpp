@@ -34,6 +34,8 @@
 #include <vector>
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 extern bool Kiosk_IsPreBootFullscreen(void);
@@ -1118,13 +1120,24 @@ namespace {
 bool CopyHostFile(const std::string& from, const std::string& to) {
     std::FILE* in = KioskHost::OpenFile(from, "rb");
     if (in == nullptr) return false;
+    std::FILE* out = nullptr;
 #ifndef _WIN32
-    {   // Never write through a link on the stick (it could point at the kiosk's own files)
+    {   // Never write through a link on the stick (it could point at the kiosk's own files), and never
+        // block on a FIFO: open without following links, check the opened file, only then truncate.
+        const int fd = ::open(to.c_str(), O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
+        if (fd < 0) { std::fclose(in); return false; }
         struct stat st;
-        if (lstat(to.c_str(), &st) == 0 && !S_ISREG(st.st_mode)) { std::fclose(in); return false; }
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || ftruncate(fd, 0) != 0) {
+            ::close(fd);
+            std::fclose(in);
+            return false;
+        }
+        out = fdopen(fd, "wb");
+        if (out == nullptr) ::close(fd);
     }
+#else
+    out = KioskHost::OpenFile(to, "wb");
 #endif
-    std::FILE* out = KioskHost::OpenFile(to, "wb");
     if (out == nullptr) { std::fclose(in); return false; }
     char buf[8192];
     size_t n = 0;
