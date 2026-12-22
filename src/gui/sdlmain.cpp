@@ -9780,6 +9780,10 @@ int main(int argc, char* argv[]) SDL_MAIN_NOEXCEPT {
             }
             if (!kiosk_base_conf.empty()) {
                 control->ParseConfigFile(kiosk_base_conf.c_str());
+                /* Only the display properties are wanted this early: the base's [autoexec] is copied
+                 * into each session config, which would otherwise append it a second time. */
+                Section_line* early_autoexec = dynamic_cast<Section_line*>(control->GetSection("autoexec"));
+                if (early_autoexec != NULL) early_autoexec->data.clear();
             }
             if (KioskHost::IsFullscreenToggleDisabled()) {
                 /* The appliance always fills its panel at the panel's own mode */

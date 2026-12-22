@@ -279,6 +279,7 @@ void ViewCarousel::OpenFilePicker(const std::string& initial_dir, FilePickerTarg
 
 void ViewCarousel::RefreshFilePickerEntries() {
     m_picker_entries.clear();
+    if (m_picker_status_msg.compare(0, 18, "No USB stick is mo") == 0) m_picker_status_msg.clear(); // Stale once the listing changes
     m_picker_selected_idx = -1;
     m_picker_multi_selected.clear();
     m_picker_truncated = false;
@@ -326,8 +327,11 @@ void ViewCarousel::RefreshFilePickerEntries() {
             m_picker_entries.push_back(e);
         }
 #if !defined(_WIN32)
+        static const char* const kNoUsbNotice =
+            "No USB stick is mounted. Plug one in, wait for the toast, then reopen Browse.";
+        if (m_picker_status_msg == kNoUsbNotice) m_picker_status_msg.clear(); // Re-derived from this listing
         if (m_picker_entries.size() <= 1 && m_picker_status_msg.empty()) {
-            m_picker_status_msg = "No USB stick is mounted. Plug one in, wait for the toast, then reopen Browse.";
+            m_picker_status_msg = kNoUsbNotice;
         }
 #endif
         return;
