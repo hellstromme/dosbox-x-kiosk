@@ -13,6 +13,7 @@
 #include "../../kiosk_db.h"
 #include "../../machine/archetypes.h"
 #include "../../ingest/media_inspector.h"
+#include "../../ingest/usb_bridge.h"
 #include "logging.h"
 #include "imgui.h"
 
@@ -297,6 +298,20 @@ void ViewCarousel::RenderCatalogCarousel(const std::string& item_type, int& sele
     ImGui::SameLine();
     if (ImGui::Button("Import GOG / Steam")) {
         OpenImportModal(item_type.empty() ? "GAME" : item_type);
+    }
+    if (item_type == "GAME") {
+        // Archives found on plugged-in sticks (the toast points here); they are listed in the
+        // import dialog, so the user need not browse to the stick's mount point
+        const std::vector<UsbArchiveCandidate> usb_archives = KioskUI::Core().usb.GetDiscoveredArchives();
+        if (!usb_archives.empty()) {
+            char usb_lbl[64];
+            std::snprintf(usb_lbl, sizeof(usb_lbl), "Import from USB (%u)##GamesUsbImport",
+                          static_cast<unsigned int>(usb_archives.size()));
+            ImGui::SameLine();
+            if (ImGui::Button(usb_lbl)) {
+                OpenUsbArchiveImport(usb_archives);
+            }
+        }
     }
 
     ImGui::Spacing();

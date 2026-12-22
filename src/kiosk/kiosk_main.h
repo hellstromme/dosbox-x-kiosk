@@ -57,6 +57,8 @@ public:
 
     bool Initialize(const std::string& db_path, const std::string& base_conf);
     void RunMainLoop();
+    // The base configuration file passed with -kiosk-conf ("" when none was)
+    std::string GetBaseConfPath() const;
     void Shutdown();
 
     // Lifecycle state. Read-only from outside: transitions happen only through the intent

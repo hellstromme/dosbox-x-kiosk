@@ -2020,7 +2020,7 @@ TEST(KioskSynthesizerTest, SynthesizeRealHddBootConfig) {
 
     // Verify sections
     EXPECT_NE(std::string::npos, conf.find("[sdl]"));
-    EXPECT_NE(std::string::npos, conf.find("output              = openglpp"));
+    EXPECT_NE(std::string::npos, conf.find("output              = openglnb"));
     EXPECT_NE(std::string::npos, conf.find("[cpu]"));
     EXPECT_NE(std::string::npos, conf.find("cputype             = 486"));
     EXPECT_NE(std::string::npos, conf.find("[autoexec]"));
@@ -10388,6 +10388,34 @@ TEST(KioskPhase8Test, HostProfileDetectionAndSystemdNoOp) {
     KioskHost::NotifySystemdReady();
     KioskHost::PingSystemdWatchdog(0);
     KioskHost::NotifySystemdStopping();
+}
+
+TEST(KioskPhase8Test, ConfValueGetAndSetKeepOtherLines) {
+    const std::string conf = "[sdl]\nfullscreen = true\n# output = x\noutput=openglpp\n\n[render]\naspect = true\n";
+    EXPECT_EQ("openglpp", ConfigSynthesizer::GetConfValue(conf, "SDL", "Output"));
+    EXPECT_EQ("", ConfigSynthesizer::GetConfValue(conf, "render", "output"));
+    const std::string changed = ConfigSynthesizer::SetConfValue(conf, "sdl", "output", "openglnb");
+    EXPECT_EQ("openglnb", ConfigSynthesizer::GetConfValue(changed, "sdl", "output"));
+    EXPECT_EQ("true", ConfigSynthesizer::GetConfValue(changed, "sdl", "fullscreen"));
+    EXPECT_NE(std::string::npos, changed.find("# output = x\n"));
+    const std::string added = ConfigSynthesizer::SetConfValue(conf, "render", "glshader", "none");
+    EXPECT_EQ("none", ConfigSynthesizer::GetConfValue(added, "render", "glshader"));
+    EXPECT_EQ("openglpp", ConfigSynthesizer::GetConfValue(added, "sdl", "output"));
+    EXPECT_EQ("1", ConfigSynthesizer::GetConfValue(ConfigSynthesizer::SetConfValue(conf, "midi", "x", "1"), "midi", "x"));
+}
+
+TEST(KioskPhase8Test, FullscreenToggleDisabledOnlyOnApplianceProfile) {
+    // The fullscreen toggle follows the host profile: desktop keeps it, the KMSDRM appliance (where
+    // "windowed" is a mode switch the user cannot undo) refuses it
+    EXPECT_EQ(KioskHost::IsFullscreenToggleDisabled(),
+              KioskHost::DetectHostProfile() == KioskHostProfile::APPLIANCE_KMSDRM);
+#if !defined(_WIN32)
+    const char* old_env = std::getenv("DOSBOX_KIOSK_APPLIANCE");
+    const std::string old_value = old_env ? old_env : "";
+    setenv("DOSBOX_KIOSK_APPLIANCE", "1", 1);
+    EXPECT_TRUE(KioskHost::IsFullscreenToggleDisabled());
+    if (old_env) setenv("DOSBOX_KIOSK_APPLIANCE", old_value.c_str(), 1); else unsetenv("DOSBOX_KIOSK_APPLIANCE");
+#endif
 }
 
 TEST(KioskPhase8Test, UsbBridgeExtensionAndArchiveClassification) {

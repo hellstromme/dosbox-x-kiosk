@@ -658,7 +658,8 @@ void ViewCarousel::RenderImportArchiveModal() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     if (vp) {
         const float mw = (std::min)(560.0f, (std::max)(340.0f, vp->WorkSize.x - 24.0f));
-        const float want_h = (m_import_usb_choices.size() > 1) ? 410.0f : 370.0f; // + the USB chooser row
+        const float want_h = ((m_import_usb_choices.size() > 1) ? 410.0f : 370.0f) +
+                             (KioskHost::DetectHostProfile() == KioskHostProfile::APPLIANCE_KMSDRM ? 36.0f : 0.0f); // + USB chooser row, mount hint
         const float mh = (std::min)(want_h, (std::max)(280.0f, vp->WorkSize.y - 24.0f));
         ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(mw, mh), ImGuiCond_Always);
@@ -685,6 +686,12 @@ void ViewCarousel::RenderImportArchiveModal() {
         ImGui::SameLine();
         if (ImGui::Button("Browse...##ImportBrowse", ImVec2(browse_w, 0.0f))) {
             OpenFilePicker(m_import_path_buf, FilePickerTarget::IMPORT_ARCHIVE);
+        }
+        if (KioskHost::DetectHostProfile() == KioskHostProfile::APPLIANCE_KMSDRM) {
+            // The appliance has no file manager: say where a stick's files are
+            ImGui::PushStyleColor(ImGuiCol_Text, pal.text_muted);
+            ImGui::TextWrapped("USB sticks are mounted under /run/media/kiosk/<label>. Browse... lists them under Locations.");
+            ImGui::PopStyleColor();
         }
         if (m_import_usb_choices.size() > 1) {
             // Opened from "Import USB Archive (N)": any of the archives found on the sticks

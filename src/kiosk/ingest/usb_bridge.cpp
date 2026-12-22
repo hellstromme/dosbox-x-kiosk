@@ -928,7 +928,7 @@ bool KioskUsbBridge::OnVolumeMounted(const std::string& mount_path,
         if (!archives.empty()) {
             std::ostringstream msg;
             msg << "Found " << archives.size() << " importable game archive"
-                << (archives.size() == 1 ? "" : "s") << " on USB (" << label << ") — open Media Pool to Import.";
+                << (archives.size() == 1 ? "" : "s") << " on USB (" << label << ") — open Games and choose Import from USB.";
             toast_msg = msg.str();
             toast_sec = 5.0f;
         } else if (media_added > 0) {

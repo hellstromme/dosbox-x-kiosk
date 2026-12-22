@@ -304,6 +304,11 @@ bool KioskManager::Initialize(const std::string& db_path, const std::string& bas
         m_config = loaded_cfg;
         UpdateParsedOverlayHotkeyLocked();
         m_base_conf_path = base_conf;
+        if (m_base_conf_path.empty()) {
+            // No -kiosk-conf: the data folder's own file (what Settings > Display writes), if any
+            const std::string own = KioskHost::GetDefaultBaseConfPath();
+            if (!own.empty() && KioskHost::FileExists(own)) m_base_conf_path = own;
+        }
         m_watchdog_timer = m_skip_countdown.load() ? 0.0f : static_cast<float>(m_config.boot_timeout_sec);
         m_launch_ctx = LaunchContext();
         m_last_synthesized_conf.clear();
@@ -331,6 +336,11 @@ bool KioskManager::Initialize(const std::string& db_path, const std::string& bas
     }
 
     return true;
+}
+
+std::string KioskManager::GetBaseConfPath() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_base_conf_path;
 }
 
 void KioskManager::RunMainLoop() {
@@ -864,6 +874,11 @@ bool KioskManager::SynthesizeAndPrepareLaunch(std::string& out_synthesized_conf)
         CleanupSessionArtifactsLocked();
         ctx = m_launch_ctx;
         base_conf = m_base_conf_path;
+    }
+    if (base_conf.empty()) {
+        // Settings > Display may have created the data folder's own file since startup
+        const std::string own = KioskHost::GetDefaultBaseConfPath();
+        if (!own.empty() && KioskHost::FileExists(own)) base_conf = own;
     }
 
     KioskDatabase& db = m_ctx.db;

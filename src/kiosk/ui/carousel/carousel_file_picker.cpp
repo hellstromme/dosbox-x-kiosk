@@ -279,6 +279,7 @@ void ViewCarousel::OpenFilePicker(const std::string& initial_dir, FilePickerTarg
 
 void ViewCarousel::RefreshFilePickerEntries() {
     m_picker_entries.clear();
+    if (m_picker_status_msg.compare(0, 18, "No USB stick is mo") == 0) m_picker_status_msg.clear(); // Stale once the listing changes
     m_picker_selected_idx = -1;
     m_picker_multi_selected.clear();
     m_picker_truncated = false;
@@ -292,12 +293,47 @@ void ViewCarousel::RefreshFilePickerEntries() {
         if (m_picker_target == FilePickerTarget::MEDIA_POOL) m_picker_group_buf[0] = '\0';
         for (size_t i = 0; i < m_picker_roots.size(); ++i) {
             if (!PickerIsDirectory(m_picker_roots[i])) continue; // No USB stick mounted yet
+#if !defined(_WIN32)
+            // The USB folder lists each mounted stick by name, so nobody has to know that sticks
+            // live under /run/media/kiosk
+            const std::vector<std::string> usb_roots = KioskUsbBridge::DefaultLinuxWatchRoots();
+            if (std::find(usb_roots.begin(), usb_roots.end(), m_picker_roots[i]) != usb_roots.end()) {
+                DIR* dir = opendir(m_picker_roots[i].c_str());
+                if (dir != nullptr) {
+                    std::vector<std::string> sticks;
+                    while (const struct dirent* de = readdir(dir)) {
+                        const std::string nm = de->d_name;
+                        if (nm.empty() || nm[0] == '.') continue; // ".", "..", the helper's ".mounts"
+                        const std::string full = PickerJoin(m_picker_roots[i], nm);
+                        if (PickerIsDirectory(full)) sticks.push_back(nm);
+                    }
+                    closedir(dir);
+                    std::sort(sticks.begin(), sticks.end());
+                    for (size_t s = 0; s < sticks.size(); ++s) {
+                        FilePickerEntry e;
+                        e.name = "USB: " + sticks[s];
+                        e.full_path = PickerJoin(m_picker_roots[i], sticks[s]);
+                        e.is_dir = true;
+                        m_picker_entries.push_back(e);
+                    }
+                }
+                continue;
+            }
+#endif
             FilePickerEntry e;
             e.name = m_picker_roots[i];
             e.full_path = m_picker_roots[i];
             e.is_dir = true;
             m_picker_entries.push_back(e);
         }
+#if !defined(_WIN32)
+        static const char* const kNoUsbNotice =
+            "No USB stick is mounted. Plug one in, wait for the toast, then reopen Browse.";
+        if (m_picker_status_msg == kNoUsbNotice) m_picker_status_msg.clear(); // Re-derived from this listing
+        if (m_picker_entries.size() <= 1 && m_picker_status_msg.empty()) {
+            m_picker_status_msg = kNoUsbNotice;
+        }
+#endif
         return;
     }
 

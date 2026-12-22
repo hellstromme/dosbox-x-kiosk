@@ -15,6 +15,11 @@ public:
     // Deployment profile detection (Buildroot/KMSDRM appliance vs Desktop Big-Picture)
     static KioskHostProfile DetectHostProfile();
     static const char* GetHostProfileDisplayName(KioskHostProfile profile);
+    // True on the KMSDRM appliance: the display is always exclusively the kiosk's, so there is no
+    // window to leave. SDL turns "windowed" there into a mode switch to the (small) window size,
+    // which leaves the panel on an unusable resolution with no way back, so every fullscreen
+    // toggle (hub button, F11, Alt+Enter, the mapper's fullscreen binding) is refused.
+    static bool IsFullscreenToggleDisabled();
 
     // Cross-platform data root & standardized storage hierarchy
     // Appliance Linux: /var/lib/dosbox-kiosk
