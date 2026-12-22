@@ -413,7 +413,16 @@ jobs:
           cd MINGW-packages
           cd mingw-w64-libslirp
           sed -i -e "s/^mingw_arch=\(.*\)/mingw_arch=(\'mingw64\')/" PKGBUILD
-          MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm
+          # [KIOSK] gitlab.freedesktop.org sometimes serves the libslirp tarball with different bytes, so the
+          # pinned sha256 fails. Retry with a pause and a fresh download. The checksum is still enforced.
+          ok=0
+          for attempt in 1 2 3 4; do
+            if MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm; then ok=1; break; fi
+            echo "libslirp build failed (attempt $attempt of 4), retrying"
+            rm -f libslirp-*.tar.* *.tar.bz2 *.tar.gz
+            sleep $((attempt * 20))
+          done
+          [ "$ok" = 1 ] || exit 1
           pacman --noconfirm -U mingw-w64-*-any.pkg.tar.zst
       - name: Build MinGW64 SDL1
         run: |

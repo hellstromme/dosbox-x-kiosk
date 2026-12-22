@@ -106,3 +106,27 @@ vs/config.h	+	#endif
 .github/workflows/windows-installers.yml	+	            if [ $rc -ne 0 ]; then failed="$failed ${exe#$top/}"; fi
 .github/workflows/windows-installers.yml	+	          done
 .github/workflows/windows-installers.yml	+	          if [ -n "$failed" ]; then echo "Unit test completed: failure:$failed"; exit 1; fi
+
+# libslirp (MinGW64 job): retry makepkg when the downloaded tarball fails its checksum.
+.github/workflows/mingw64.yml	-	          MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm
+.github/workflows/mingw64.yml	+	          # [KIOSK] gitlab.freedesktop.org sometimes serves the libslirp tarball with different bytes, so the
+.github/workflows/mingw64.yml	+	          # pinned sha256 fails. Retry with a pause and a fresh download. The checksum is still enforced.
+.github/workflows/mingw64.yml	+	          ok=0
+.github/workflows/mingw64.yml	+	          for attempt in 1 2 3 4; do
+.github/workflows/mingw64.yml	+	            if MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm; then ok=1; break; fi
+.github/workflows/mingw64.yml	+	            echo "libslirp build failed (attempt $attempt of 4), retrying"
+.github/workflows/mingw64.yml	+	            rm -f libslirp-*.tar.* *.tar.bz2 *.tar.gz
+.github/workflows/mingw64.yml	+	            sleep $((attempt * 20))
+.github/workflows/mingw64.yml	+	          done
+.github/workflows/mingw64.yml	+	          [ "$ok" = 1 ] || exit 1
+.github/workflows/windows-installers.yml	-	          MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm
+.github/workflows/windows-installers.yml	+	          # [KIOSK] gitlab.freedesktop.org sometimes serves the libslirp tarball with different bytes, so the
+.github/workflows/windows-installers.yml	+	          # pinned sha256 fails. Retry with a pause and a fresh download. The checksum is still enforced.
+.github/workflows/windows-installers.yml	+	          ok=0
+.github/workflows/windows-installers.yml	+	          for attempt in 1 2 3 4; do
+.github/workflows/windows-installers.yml	+	            if MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm; then ok=1; break; fi
+.github/workflows/windows-installers.yml	+	            echo "libslirp build failed (attempt $attempt of 4), retrying"
+.github/workflows/windows-installers.yml	+	            rm -f libslirp-*.tar.* *.tar.bz2 *.tar.gz
+.github/workflows/windows-installers.yml	+	            sleep $((attempt * 20))
+.github/workflows/windows-installers.yml	+	          done
+.github/workflows/windows-installers.yml	+	          [ "$ok" = 1 ] || exit 1
