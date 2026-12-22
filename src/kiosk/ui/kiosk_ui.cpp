@@ -1170,7 +1170,11 @@ void KioskUI::RenderDiagnosticsSettings() {
             copied += CopyHostFile("/run/dosbox-kiosk-logs/current", KioskHost::JoinPath(dir, "dosbox-kiosk-log-run.txt")) ? 1 : 0;
             copied += CopyHostFile("/run/kiosk-audio.log", KioskHost::JoinPath(dir, "kiosk-audio.log")) ? 1 : 0;
             copied += CopyHostFile("/run/kiosk-usb-mount.log", KioskHost::JoinPath(dir, "kiosk-usb-mount.log")) ? 1 : 0;
-            copied += CopyHostFile(KioskHost::GetDefaultBaseConfPath(), KioskHost::JoinPath(dir, "kiosk_base.conf")) ? 1 : 0;
+            {
+                const std::string effective_conf = KioskManager::GetInstance().GetBaseConfPath();
+                copied += CopyHostFile(effective_conf.empty() ? KioskHost::GetDefaultBaseConfPath() : effective_conf,
+                                       KioskHost::JoinPath(dir, "kiosk_base.conf")) ? 1 : 0;
+            }
             ShowToast(copied > 0 ? "Saved " + std::to_string(copied) + " file(s) to kiosk-diagnostics on '" +
                                        volumes[sel].volume_label + "'. Press Safe Eject before removing it."
                                  : "Could not write to the USB stick (is it read-only?).",
