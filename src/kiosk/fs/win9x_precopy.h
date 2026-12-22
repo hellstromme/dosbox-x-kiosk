@@ -119,8 +119,8 @@ std::string KioskBuildWin9xSetupAutoexec(const std::string& folder = kWin9xSetup
 
 // C:\SYSTEM.1ST (read-only, hidden, system): Win95 OSR2 Setup writes it at the end of its file copy,
 // just before its first restart. Until then Setup runs only from DOS, from this disk's AUTOEXEC. After
-// it, Windows carries Setup on by itself at every start (phase 2, the last restart), so no
-// AUTOEXEC run is needed and re-running SETUP.EXE would be wrong.
+// it, Setup's own restarts follow, so the tag must stay. A Setup stopped after that point is not
+// retried here (see Phase9_Hardening_Plan.md).
 extern const char* const kWin9xSetupCopiedMarker;
 
 enum class KioskSetupRetry {
