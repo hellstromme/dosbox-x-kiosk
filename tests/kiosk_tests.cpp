@@ -14834,6 +14834,156 @@ TEST(KioskWin9xPrecopyTest, PreparedDiskHoldsBootFilesAutoexecAndTheSetupTree) {
     KioskTestRemove(hdd);
 }
 
+namespace {
+// A prepared Win9x disk (as the wizard leaves it) with the files the test asks for added to C:
+std::string PrepareDiskForSetupRetry(const std::string& base, bool tag, bool copied, const char* cab = "WIN95_02.CAB") {
+    const std::string iso_path = base + ".iso", hdd = base + ".img";
+    std::vector<uint8_t> floppy;
+    if (!WriteTestFile(iso_path, BuildWin98TestIso(true, &floppy)) || !CreateZeroImage(hdd, 200)) return "";
+    if (!KioskPrepareWin9xDisk(iso_path, hdd).ok) return "";
+    KioskFatVolume vol;
+    std::string err;
+    if (!vol.OpenImageFile(hdd, true, &err)) return "";
+    const std::vector<uint8_t> text(8, 'x');
+    uint32_t setup_dir = 0;
+    if (!vol.EnsureDirectoryPath("\\WIN9X", false, setup_dir, err) ||
+        !vol.AddFile(setup_dir, cab, std::vector<uint8_t>(8, 'c'), false, err)) return "";
+    if (tag && !vol.AddFile(KioskFatVolume::kRootDir, "SETUPRAN.TAG", text, false, err)) return "";
+    if (copied) {
+        if (!vol.AddFile(KioskFatVolume::kRootDir, "SYSTEM.1ST", text, false, err)) return "";
+    }
+    if (!vol.Commit(&err)) return "";
+    return hdd;
+}
+}
+
+TEST(KioskWin9xPrecopyTest, SetupStoppedDuringItsFileCopyGetsItsTagRemovedSoItRunsAgain) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_retry1";
+    const std::string hdd = PrepareDiskForSetupRetry(base, true, false);
+    ASSERT_FALSE(hdd.empty());
+    EXPECT_EQ(KioskSetupRetry::RETRY_ARMED, KioskWin9xRetryInterruptedSetup(hdd));
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(hdd, false, &err)) << err;
+    EXPECT_FALSE(vol.PathExists("SETUPRAN.TAG"));
+    EXPECT_TRUE(vol.PathExists("AUTOEXEC.BAT")) << "the rest of the disk is untouched";
+    EXPECT_TRUE(vol.PathExists("WIN9X\\SETUP.EXE"));
+    vol.Close();
+    // Nothing is left to re-arm the second time (Setup writes its tag again when it starts)
+    EXPECT_EQ(KioskSetupRetry::NOT_APPLICABLE, KioskWin9xRetryInterruptedSetup(hdd));
+    KioskTestRemove(base + ".iso");
+    KioskTestRemove(hdd);
+}
+
+TEST(KioskWin9xPrecopyTest, SetupPastItsFileCopyKeepsItsTag) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_retry2";
+    const std::string hdd = PrepareDiskForSetupRetry(base, true, true);
+    ASSERT_FALSE(hdd.empty());
+    EXPECT_EQ(KioskSetupRetry::FINISHED, KioskWin9xRetryInterruptedSetup(hdd));
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(hdd, false, &err)) << err;
+    EXPECT_TRUE(vol.PathExists("SETUPRAN.TAG"));
+    vol.Close();
+    KioskTestRemove(base + ".iso");
+    KioskTestRemove(hdd);
+}
+
+TEST(KioskWin9xPrecopyTest, Windows98DiskKeepsItsTagBecauseItsMarkerIsUnchecked) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_retry4";
+    const std::string hdd = PrepareDiskForSetupRetry(base, true, false, "WIN98_21.CAB");
+    ASSERT_FALSE(hdd.empty());
+    EXPECT_EQ(KioskSetupRetry::NOT_APPLICABLE, KioskWin9xRetryInterruptedSetup(hdd));
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(hdd, false, &err)) << err;
+    EXPECT_TRUE(vol.PathExists("SETUPRAN.TAG"));
+    vol.Close();
+    KioskTestRemove(base + ".iso");
+    KioskTestRemove(hdd);
+}
+
+TEST(KioskWin9xPrecopyTest, TagOnADiskWithoutTheKiosksAutoexecIsNotTouched) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_retry5";
+    const std::string hdd = PrepareDiskForSetupRetry(base, true, false);
+    ASSERT_FALSE(hdd.empty());
+    {
+        KioskFatVolume vol;
+        std::string err;
+        ASSERT_TRUE(vol.OpenImageFile(hdd, true, &err)) << err;
+        const std::string other = "@ECHO OFF\r\nC:\\GAME\\GAME.EXE\r\n";
+        ASSERT_TRUE(vol.WriteFileReplacing(KioskFatVolume::kRootDir, "AUTOEXEC.BAT",
+                                           std::vector<uint8_t>(other.begin(), other.end()), err)) << err;
+        ASSERT_TRUE(vol.Commit(&err)) << err;
+    }
+    EXPECT_EQ(KioskSetupRetry::NOT_APPLICABLE, KioskWin9xRetryInterruptedSetup(hdd));
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(hdd, false, &err)) << err;
+    EXPECT_TRUE(vol.PathExists("SETUPRAN.TAG"));
+    vol.Close();
+    KioskTestRemove(base + ".iso");
+    KioskTestRemove(hdd);
+}
+
+TEST(KioskWin9xPrecopyTest, DiskWithoutATagIsLeftAlone) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_retry3";
+    const std::string hdd = PrepareDiskForSetupRetry(base, false, false);
+    ASSERT_FALSE(hdd.empty());
+    EXPECT_EQ(KioskSetupRetry::NOT_APPLICABLE, KioskWin9xRetryInterruptedSetup(hdd));
+    EXPECT_EQ(KioskSetupRetry::FAILED, KioskWin9xRetryInterruptedSetup(base + ".missing.img")) << "an unreadable image is a failure, not a disk to retry";
+    KioskTestRemove(base + ".iso");
+    KioskTestRemove(hdd);
+}
+
+TEST(KioskFatVolumeTest, RemoveFileRefusesALongNamedFile) {
+    const std::string path = KioskHost::GetSessionDispatchImagePath() + ".rmlfn.img";
+    ASSERT_TRUE(CreateZeroImage(path, 20));
+    std::string why;
+    KioskFormatOptions opt;
+    ASSERT_TRUE(KioskFormatPartitionedFatImage(path, opt, why)) << why;
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(path, true, &err)) << err;
+    ASSERT_TRUE(vol.AddFile(KioskFatVolume::kRootDir, "Long filename.txt", std::vector<uint8_t>(10, 1), true, err)) << err;
+    ASSERT_TRUE(vol.Commit(&err)) << err;
+    err.clear();
+    EXPECT_FALSE(vol.RemoveFile(KioskFatVolume::kRootDir, "Long filename.txt", err));
+    EXPECT_FALSE(err.empty());
+    vol.DiscardChanges();
+    EXPECT_TRUE(vol.PathExists("Long filename.txt"));
+    vol.Close();
+    KioskTestRemove(path);
+}
+
+TEST(KioskFatVolumeTest, RemoveFileFreesItsClustersAndIgnoresAMissingFile) {
+    const std::string path = KioskHost::GetSessionDispatchImagePath() + ".rmfile.img";
+    ASSERT_TRUE(CreateZeroImage(path, 20));
+    std::string why;
+    KioskFormatOptions opt;
+    ASSERT_TRUE(KioskFormatPartitionedFatImage(path, opt, why)) << why;
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(path, true, &err)) << err;
+    const uint64_t free_before = vol.ComputeFreeBytes();
+    ASSERT_TRUE(vol.AddFile(KioskFatVolume::kRootDir, "A.DAT", std::vector<uint8_t>(100000, 7), false, err)) << err;
+    ASSERT_TRUE(vol.AddFile(KioskFatVolume::kRootDir, "B.DAT", std::vector<uint8_t>(10, 8), false, err)) << err;
+    ASSERT_TRUE(vol.Commit(&err)) << err;
+    EXPECT_LT(vol.ComputeFreeBytes(), free_before);
+    ASSERT_TRUE(vol.RemoveFile(KioskFatVolume::kRootDir, "A.DAT", err)) << err;
+    ASSERT_TRUE(vol.RemoveFile(KioskFatVolume::kRootDir, "NOPE.DAT", err)) << err;
+    ASSERT_TRUE(vol.Commit(&err)) << err;
+    EXPECT_FALSE(vol.PathExists("A.DAT"));
+    FatDirEntry e;
+    std::vector<uint8_t> data;
+    ASSERT_TRUE(vol.FindPath("B.DAT", e));
+    ASSERT_TRUE(vol.ReadFile(e, data));
+    EXPECT_EQ(std::vector<uint8_t>(10, 8), data);
+    EXPECT_GE(vol.ComputeFreeBytes(), free_before - 4096U) << "A.DAT's clusters are free again";
+    vol.Close();
+    KioskTestRemove(path);
+}
+
 TEST(KioskWin9xPrecopyTest, ACdWithoutSetupFilesLeavesTheDiskUntouched) {
     const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_bad";
     const std::string iso_path = base + ".iso", hdd = base + ".img";
