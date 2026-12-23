@@ -1,0 +1,13 @@
+name: diag libslirp
+on:
+  push:
+    branches: [claude/project-thread-1oae3x]
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          git ls-remote https://gitlab.freedesktop.org/slirp/libslirp.git 'refs/tags/v4.9.*'
+          for r in mingw/mingw64 mingw/ucrt64 sources; do echo "== $r"; curl -s https://repo.msys2.org/$r/ | grep -o 'href="[^"]*libslirp[^"]*"' | grep -v '\.sig' ; done
+          git clone -q --branch v4.9.8 --depth 1 https://gitlab.freedesktop.org/slirp/libslirp.git && git -C libslirp rev-parse HEAD
+          git clone -q https://github.com/msys2/MINGW-packages.git && grep -n "source\|sha256\|url=" -A3 MINGW-packages/mingw-w64-libslirp/PKGBUILD | head -30
