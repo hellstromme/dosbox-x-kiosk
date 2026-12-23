@@ -107,30 +107,35 @@ vs/config.h	+	#endif
 .github/workflows/windows-installers.yml	+	          done
 .github/workflows/windows-installers.yml	+	          if [ -n "$failed" ]; then echo "Unit test completed: failure:$failed"; exit 1; fi
 
-# libslirp (MinGW64 job): retry makepkg when the downloaded tarball fails its checksum.
+
+# libslirp (MinGW64 job): fall back to git source verified by commit hash.
 .github/workflows/mingw64.yml	-	          MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm
-.github/workflows/mingw64.yml	+	          # [KIOSK] gitlab.freedesktop.org sometimes serves the libslirp tarball with different bytes, so the
-.github/workflows/mingw64.yml	+	          # pinned sha256 fails. Retry with a pause and a fresh download. The checksum is still enforced.
-.github/workflows/mingw64.yml	+	          # [KIOSK] The MSYS2 binary package avoids the source download entirely. The source build below is the fallback.
-.github/workflows/mingw64.yml	+	          if pacman --noconfirm -S --needed mingw-w64-x86_64-libslirp; then echo "Installed libslirp from the MSYS2 repository"; exit 0; fi
-.github/workflows/mingw64.yml	+	          ok=0
-.github/workflows/mingw64.yml	+	          for attempt in 1 2 3 4; do
-.github/workflows/mingw64.yml	+	            if MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm; then ok=1; break; fi
-.github/workflows/mingw64.yml	+	            echo "libslirp build failed (attempt $attempt of 4), retrying"
-.github/workflows/mingw64.yml	+	            rm -f libslirp-*.tar.* *.tar.bz2 *.tar.gz
-.github/workflows/mingw64.yml	+	            sleep $((attempt * 20))
-.github/workflows/mingw64.yml	+	          done
-.github/workflows/mingw64.yml	+	          [ "$ok" = 1 ] || exit 1
+.github/workflows/mingw64.yml	+	          # [KIOSK] The pinned sha256 in MSYS2's PKGBUILD no longer matches the libslirp archive GitLab serves
+.github/workflows/mingw64.yml	+	          # (it is generated and repacked on demand), and MSYS2 has no MinGW64 libslirp package. Try the
+.github/workflows/mingw64.yml	+	          # normal build first. If the download fails its checksum, take the source from git instead and verify the
+.github/workflows/mingw64.yml	+	          # commit hash of the v4.9.8 tag (73e7e5f5, the peeled tag commit), which does not depend on compression.
+.github/workflows/mingw64.yml	+	          if ! MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm; then
+.github/workflows/mingw64.yml	+	            echo "makepkg failed, building libslirp from the v4.9.8 git tag instead"
+.github/workflows/mingw64.yml	+	            grep -q '^pkgver=4.9.8$' PKGBUILD || { echo "PKGBUILD is no longer libslirp 4.9.8, update the pinned commit"; exit 1; }
+.github/workflows/mingw64.yml	+	            rm -rf libslirp-src libslirp-v4.9.8.tar.bz2 src pkg
+.github/workflows/mingw64.yml	+	            git clone -q --branch v4.9.8 https://gitlab.freedesktop.org/slirp/libslirp.git libslirp-src
+.github/workflows/mingw64.yml	+	            [ "$(git -C libslirp-src rev-parse HEAD)" = 73e7e5f592966de8cda3479869328c3dd7a13ef8 ] || { echo "libslirp v4.9.8 commit mismatch"; exit 1; }
+.github/workflows/mingw64.yml	+	            git -C libslirp-src archive --format=tar --prefix=libslirp-v4.9.8/ HEAD | bzip2 > libslirp-v4.9.8.tar.bz2
+.github/workflows/mingw64.yml	+	            sed -i "s/^sha256sums=.*/sha256sums=('SKIP')/" PKGBUILD
+.github/workflows/mingw64.yml	+	            MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm
+.github/workflows/mingw64.yml	+	          fi
 .github/workflows/windows-installers.yml	-	          MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm
-.github/workflows/windows-installers.yml	+	          # [KIOSK] gitlab.freedesktop.org sometimes serves the libslirp tarball with different bytes, so the
-.github/workflows/windows-installers.yml	+	          # pinned sha256 fails. Retry with a pause and a fresh download. The checksum is still enforced.
-.github/workflows/windows-installers.yml	+	          # [KIOSK] The MSYS2 binary package avoids the source download entirely. The source build below is the fallback.
-.github/workflows/windows-installers.yml	+	          if pacman --noconfirm -S --needed mingw-w64-x86_64-libslirp; then echo "Installed libslirp from the MSYS2 repository"; exit 0; fi
-.github/workflows/windows-installers.yml	+	          ok=0
-.github/workflows/windows-installers.yml	+	          for attempt in 1 2 3 4; do
-.github/workflows/windows-installers.yml	+	            if MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm; then ok=1; break; fi
-.github/workflows/windows-installers.yml	+	            echo "libslirp build failed (attempt $attempt of 4), retrying"
-.github/workflows/windows-installers.yml	+	            rm -f libslirp-*.tar.* *.tar.bz2 *.tar.gz
-.github/workflows/windows-installers.yml	+	            sleep $((attempt * 20))
-.github/workflows/windows-installers.yml	+	          done
-.github/workflows/windows-installers.yml	+	          [ "$ok" = 1 ] || exit 1
+.github/workflows/windows-installers.yml	+	          # [KIOSK] The pinned sha256 in MSYS2's PKGBUILD no longer matches the libslirp archive GitLab serves
+.github/workflows/windows-installers.yml	+	          # (it is generated and repacked on demand), and MSYS2 has no MinGW64 libslirp package. Try the
+.github/workflows/windows-installers.yml	+	          # normal build first. If the download fails its checksum, take the source from git instead and verify the
+.github/workflows/windows-installers.yml	+	          # commit hash of the v4.9.8 tag (73e7e5f5, the peeled tag commit), which does not depend on compression.
+.github/workflows/windows-installers.yml	+	          if ! MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm; then
+.github/workflows/windows-installers.yml	+	            echo "makepkg failed, building libslirp from the v4.9.8 git tag instead"
+.github/workflows/windows-installers.yml	+	            grep -q '^pkgver=4.9.8$' PKGBUILD || { echo "PKGBUILD is no longer libslirp 4.9.8, update the pinned commit"; exit 1; }
+.github/workflows/windows-installers.yml	+	            rm -rf libslirp-src libslirp-v4.9.8.tar.bz2 src pkg
+.github/workflows/windows-installers.yml	+	            git clone -q --branch v4.9.8 https://gitlab.freedesktop.org/slirp/libslirp.git libslirp-src
+.github/workflows/windows-installers.yml	+	            [ "$(git -C libslirp-src rev-parse HEAD)" = 73e7e5f592966de8cda3479869328c3dd7a13ef8 ] || { echo "libslirp v4.9.8 commit mismatch"; exit 1; }
+.github/workflows/windows-installers.yml	+	            git -C libslirp-src archive --format=tar --prefix=libslirp-v4.9.8/ HEAD | bzip2 > libslirp-v4.9.8.tar.bz2
+.github/workflows/windows-installers.yml	+	            sed -i "s/^sha256sums=.*/sha256sums=('SKIP')/" PKGBUILD
+.github/workflows/windows-installers.yml	+	            MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm
+.github/workflows/windows-installers.yml	+	          fi

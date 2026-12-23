@@ -413,18 +413,20 @@ jobs:
           cd MINGW-packages
           cd mingw-w64-libslirp
           sed -i -e "s/^mingw_arch=\(.*\)/mingw_arch=(\'mingw64\')/" PKGBUILD
-          # [KIOSK] gitlab.freedesktop.org sometimes serves the libslirp tarball with different bytes, so the
-          # pinned sha256 fails. Retry with a pause and a fresh download. The checksum is still enforced.
-          # [KIOSK] The MSYS2 binary package avoids the source download entirely. The source build below is the fallback.
-          if pacman --noconfirm -S --needed mingw-w64-x86_64-libslirp; then echo "Installed libslirp from the MSYS2 repository"; exit 0; fi
-          ok=0
-          for attempt in 1 2 3 4; do
-            if MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm; then ok=1; break; fi
-            echo "libslirp build failed (attempt $attempt of 4), retrying"
-            rm -f libslirp-*.tar.* *.tar.bz2 *.tar.gz
-            sleep $((attempt * 20))
-          done
-          [ "$ok" = 1 ] || exit 1
+          # [KIOSK] The pinned sha256 in MSYS2's PKGBUILD no longer matches the libslirp archive GitLab serves
+          # (it is generated and repacked on demand), and MSYS2 has no MinGW64 libslirp package. Try the
+          # normal build first. If the download fails its checksum, take the source from git instead and verify the
+          # commit hash of the v4.9.8 tag (73e7e5f5, the peeled tag commit), which does not depend on compression.
+          if ! MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm; then
+            echo "makepkg failed, building libslirp from the v4.9.8 git tag instead"
+            grep -q '^pkgver=4.9.8$' PKGBUILD || { echo "PKGBUILD is no longer libslirp 4.9.8, update the pinned commit"; exit 1; }
+            rm -rf libslirp-src libslirp-v4.9.8.tar.bz2 src pkg
+            git clone -q --branch v4.9.8 https://gitlab.freedesktop.org/slirp/libslirp.git libslirp-src
+            [ "$(git -C libslirp-src rev-parse HEAD)" = 73e7e5f592966de8cda3479869328c3dd7a13ef8 ] || { echo "libslirp v4.9.8 commit mismatch"; exit 1; }
+            git -C libslirp-src archive --format=tar --prefix=libslirp-v4.9.8/ HEAD | bzip2 > libslirp-v4.9.8.tar.bz2
+            sed -i "s/^sha256sums=.*/sha256sums=('SKIP')/" PKGBUILD
+            MINGW_ARCH=MINGW64 makepkg-mingw -sCLf --noconfirm
+          fi
           pacman --noconfirm -U mingw-w64-*-any.pkg.tar.zst
       - name: Build MinGW64 SDL1
         run: |
