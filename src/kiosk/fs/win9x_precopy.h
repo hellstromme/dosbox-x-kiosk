@@ -127,7 +127,8 @@ enum class KioskSetupRetry {
     NOT_APPLICABLE, // No SETUPRAN.TAG (not a pre-copy disk, or Setup never started), or not a Windows 95 disk
     FINISHED,       // The tag is there and Setup got past its file copy: Windows continues it itself
     RETRY_ARMED,    // Setup never got past its file copy: the tag has been removed
-    FAILED          // The disk could not be read or written; it is left as it was
+    FAILED          // The disk could not be read or written; if a write was attempted its outcome is only known
+                    // after the next open (the journal is settled then), so the tag may or may not be gone
 };
 // Called when the kiosk starts a session on a hard disk (never for a restart inside a running
 // session, which is how Setup itself restarts the PC). The tag that stops Setup from looping on

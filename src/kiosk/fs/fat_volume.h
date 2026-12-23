@@ -296,8 +296,9 @@ public:
     bool WriteFileReplacing(uint32_t parent_dir, const std::string& name, const std::vector<uint8_t>& data,
                             std::string& out_error);
 
-    // Deletes a file (named RemoveFile: DeleteFile is a Win32 macro; no-op when absent): frees its clusters and marks its short entry deleted.
-    // Refuses a directory.
+    // Deletes a file (named RemoveFile: DeleteFile is a Win32 macro): frees its clusters and marks its short entry
+    // deleted. A name absent from a directory that was read is a no-op; an unreadable directory, a directory
+    // entry, and a file with long-name entries are refused.
     bool RemoveFile(uint32_t parent_dir, const std::string& name, std::string& out_error);
 
     bool HasPendingChanges() const { return !m_dirty.empty(); }

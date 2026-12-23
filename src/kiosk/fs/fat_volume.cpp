@@ -2649,10 +2649,29 @@ bool KioskFatVolume::RemoveFile(uint32_t parent_dir, const std::string& name, st
         out_error = "Volume is not writable";
         return false;
     }
-    FatDirEntry entry;
-    if (!FindInDirectory(parent_dir, name, entry)) return true; // Already absent
+    std::vector<FatDirEntry> entries;
+    if (!ListDirectoryCluster(parent_dir, entries)) {
+        out_error = "Cannot read the directory holding " + name; // Not the same as "absent"
+        return false;
+    }
+    const std::string target = ToUpperAscii(name);
+    const FatDirEntry* found = nullptr;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (ToUpperAscii(entries[i].name) == target || entries[i].short_name == target) {
+            found = &entries[i];
+            break;
+        }
+    }
+    if (found == nullptr) return true; // The directory was read and has no such name
+    const FatDirEntry entry = *found;
     if (entry.is_directory) {
         out_error = "Cannot delete a directory as a file: " + name;
+        return false;
+    }
+    if (ToUpperAscii(entry.name) != entry.short_name) {
+        // Long-name entries precede the short one and would stay behind (and attach to a later file
+        // that reuses the slot). Only 8.3 files are removed here.
+        out_error = "Cannot delete a file with a long name: " + name;
         return false;
     }
     std::vector<uint32_t> chain;

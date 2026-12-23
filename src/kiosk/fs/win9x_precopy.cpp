@@ -615,27 +615,60 @@ KioskSetupRetry KioskWin9xRetryInterruptedSetup(const std::string& hdd_image_pat
         LOG_MSG("KIOSK: Win9x Setup check skipped: %s", err.c_str());
         return KioskSetupRetry::FAILED;
     }
-    FatDirEntry entry;
-    if (!volume.FindPath("\\SETUPRAN.TAG", entry) || entry.is_directory) return KioskSetupRetry::NOT_APPLICABLE;
+    // Every lookup below lists its directory and fails on a read error: a missing name must mean
+    // the name is absent, never that the directory could not be read (a wrong "absent" for the
+    // marker would take the tag off a finished install).
+    std::vector<FatDirEntry> root;
+    if (!volume.ListDirectoryCluster(KioskFatVolume::kRootDir, root)) {
+        LOG_MSG("KIOSK: Win9x Setup check: cannot read the root directory of '%s'", hdd_image_path.c_str());
+        return KioskSetupRetry::FAILED;
+    }
+    const FatDirEntry* tag = nullptr;
+    const FatDirEntry* marker = nullptr;
+    const FatDirEntry* autoexec = nullptr;
+    const FatDirEntry* setup_dir = nullptr;
+    for (size_t i = 0; i < root.size(); ++i) {
+        const std::string& n = root[i].short_name;
+        if (root[i].is_directory) {
+            if (n == kWin9xSetupTargetFolder) setup_dir = &root[i];
+        } else if (n == "SETUPRAN.TAG") {
+            tag = &root[i];
+        } else if (n == "SYSTEM.1ST") {
+            marker = &root[i];
+        } else if (n == "AUTOEXEC.BAT") {
+            autoexec = &root[i];
+        }
+    }
+    if (tag == nullptr) return KioskSetupRetry::NOT_APPLICABLE;
+    // Only a disk the kiosk prepared: its AUTOEXEC.BAT still carries the guard that reads the tag
+    // (Setup rewrites the PATH line of that file but keeps the rest). Otherwise the tag is not ours.
+    if (autoexec == nullptr) return KioskSetupRetry::NOT_APPLICABLE;
+    std::vector<uint8_t> autoexec_bytes;
+    if (!volume.ReadFile(*autoexec, autoexec_bytes, 4096U)) return KioskSetupRetry::FAILED;
+    const std::string autoexec_text(autoexec_bytes.begin(), autoexec_bytes.end());
+    if (autoexec_text.find("SETUPRAN.TAG") == std::string::npos || autoexec_text.find("SETUP.EXE") == std::string::npos) {
+        return KioskSetupRetry::NOT_APPLICABLE;
+    }
     // The marker is proven on Windows 95 only (Win98 SE has not been checked): a Windows 98 disk is
     // left as it is, since reading a missing marker wrongly would run Setup over a working Windows.
     // The copied setup tree tells them apart: Win95 media carries WIN95_*.CAB, Win98 WIN98_*.CAB.
-    bool is_win95 = false;
-    FatDirEntry setup_dir;
+    if (setup_dir == nullptr) return KioskSetupRetry::NOT_APPLICABLE;
     std::vector<FatDirEntry> setup_files;
-    if (volume.FindPath(std::string("\\") + kWin9xSetupTargetFolder, setup_dir) && setup_dir.is_directory &&
-        volume.ListDirectory(&setup_dir, setup_files)) {
-        for (size_t i = 0; i < setup_files.size(); ++i) {
-            const std::string& n = setup_files[i].short_name;
-            if (!setup_files[i].is_directory && n.size() > 4 && n.compare(0, 6, "WIN95_") == 0 &&
-                n.compare(n.size() - 4, 4, ".CAB") == 0) {
-                is_win95 = true;
-                break;
-            }
+    if (!volume.ListDirectory(setup_dir, setup_files)) {
+        LOG_MSG("KIOSK: Win9x Setup check: cannot read C:\\%s on '%s'", kWin9xSetupTargetFolder, hdd_image_path.c_str());
+        return KioskSetupRetry::FAILED;
+    }
+    bool is_win95 = false;
+    for (size_t i = 0; i < setup_files.size(); ++i) {
+        const std::string& n = setup_files[i].short_name;
+        if (!setup_files[i].is_directory && n.size() > 4 && n.compare(0, 6, "WIN95_") == 0 &&
+            n.compare(n.size() - 4, 4, ".CAB") == 0) {
+            is_win95 = true;
+            break;
         }
     }
     if (!is_win95) return KioskSetupRetry::NOT_APPLICABLE;
-    if (volume.FindPath(kWin9xSetupCopiedMarker, entry)) return KioskSetupRetry::FINISHED;
+    if (marker != nullptr) return KioskSetupRetry::FINISHED;
     if (!volume.RemoveFile(KioskFatVolume::kRootDir, "SETUPRAN.TAG", err) || !volume.Commit(&err)) {
         volume.DiscardChanges();
         LOG_MSG("KIOSK: Could not re-arm an interrupted Windows Setup: %s", err.c_str());

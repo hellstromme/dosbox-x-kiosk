@@ -14903,6 +14903,29 @@ TEST(KioskWin9xPrecopyTest, Windows98DiskKeepsItsTagBecauseItsMarkerIsUnchecked)
     KioskTestRemove(hdd);
 }
 
+TEST(KioskWin9xPrecopyTest, TagOnADiskWithoutTheKiosksAutoexecIsNotTouched) {
+    const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_retry5";
+    const std::string hdd = PrepareDiskForSetupRetry(base, true, false);
+    ASSERT_FALSE(hdd.empty());
+    {
+        KioskFatVolume vol;
+        std::string err;
+        ASSERT_TRUE(vol.OpenImageFile(hdd, true, &err)) << err;
+        const std::string other = "@ECHO OFF\r\nC:\\GAME\\GAME.EXE\r\n";
+        ASSERT_TRUE(vol.WriteFileReplacing(KioskFatVolume::kRootDir, "AUTOEXEC.BAT",
+                                           std::vector<uint8_t>(other.begin(), other.end()), err)) << err;
+        ASSERT_TRUE(vol.Commit(&err)) << err;
+    }
+    EXPECT_EQ(KioskSetupRetry::NOT_APPLICABLE, KioskWin9xRetryInterruptedSetup(hdd));
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(hdd, false, &err)) << err;
+    EXPECT_TRUE(vol.PathExists("SETUPRAN.TAG"));
+    vol.Close();
+    KioskTestRemove(base + ".iso");
+    KioskTestRemove(hdd);
+}
+
 TEST(KioskWin9xPrecopyTest, DiskWithoutATagIsLeftAlone) {
     const std::string base = KioskHost::GetSessionDispatchImagePath() + ".w9x_retry3";
     const std::string hdd = PrepareDiskForSetupRetry(base, false, false);
@@ -14911,6 +14934,26 @@ TEST(KioskWin9xPrecopyTest, DiskWithoutATagIsLeftAlone) {
     EXPECT_EQ(KioskSetupRetry::FAILED, KioskWin9xRetryInterruptedSetup(base + ".missing.img")) << "an unreadable image is a failure, not a disk to retry";
     KioskTestRemove(base + ".iso");
     KioskTestRemove(hdd);
+}
+
+TEST(KioskFatVolumeTest, RemoveFileRefusesALongNamedFile) {
+    const std::string path = KioskHost::GetSessionDispatchImagePath() + ".rmlfn.img";
+    ASSERT_TRUE(CreateZeroImage(path, 20));
+    std::string why;
+    KioskFormatOptions opt;
+    ASSERT_TRUE(KioskFormatPartitionedFatImage(path, opt, why)) << why;
+    KioskFatVolume vol;
+    std::string err;
+    ASSERT_TRUE(vol.OpenImageFile(path, true, &err)) << err;
+    ASSERT_TRUE(vol.AddFile(KioskFatVolume::kRootDir, "Long filename.txt", std::vector<uint8_t>(10, 1), true, err)) << err;
+    ASSERT_TRUE(vol.Commit(&err)) << err;
+    err.clear();
+    EXPECT_FALSE(vol.RemoveFile(KioskFatVolume::kRootDir, "Long filename.txt", err));
+    EXPECT_FALSE(err.empty());
+    vol.DiscardChanges();
+    EXPECT_TRUE(vol.PathExists("Long filename.txt"));
+    vol.Close();
+    KioskTestRemove(path);
 }
 
 TEST(KioskFatVolumeTest, RemoveFileFreesItsClustersAndIgnoresAMissingFile) {
