@@ -2668,11 +2668,40 @@ bool KioskFatVolume::RemoveFile(uint32_t parent_dir, const std::string& name, st
         out_error = "Cannot delete a directory as a file: " + name;
         return false;
     }
-    if (ToUpperAscii(entry.name) != entry.short_name) {
-        // Long-name entries precede the short one and would stay behind (and attach to a later file
-        // that reuses the slot). Only 8.3 files are removed here.
-        out_error = "Cannot delete a file with a long name: " + name;
-        return false;
+    {
+        // Long-name entries sit in the slots just before the short one (the previous sector's last slot
+        // when the short entry is first in its sector). They would stay behind and attach to a later
+        // file that reuses the slot (the checksum matches), so only files without any are removed.
+        // Judged from the raw slot, not from the parsed name: a long name can equal the short one.
+        std::vector<uint64_t> lbas;
+        uint32_t last_cluster = 0;
+        uint8_t prev[kSector];
+        const uint8_t* prev_slot = nullptr;
+        if (entry.entry_offset >= 32U) {
+            if (!ReadSector(entry.entry_lba, prev)) {
+                out_error = "Failed to read directory entry of " + name;
+                return false;
+            }
+            prev_slot = prev + entry.entry_offset - 32U;
+        } else {
+            if (!GetDirectorySectors(parent_dir, lbas, last_cluster)) {
+                out_error = "Cannot read the directory holding " + name;
+                return false;
+            }
+            for (size_t i = 1; i < lbas.size(); ++i) {
+                if (lbas[i] != entry.entry_lba) continue;
+                if (!ReadSector(lbas[i - 1], prev)) {
+                    out_error = "Failed to read directory entry of " + name;
+                    return false;
+                }
+                prev_slot = prev + kSector - 32U;
+                break;
+            }
+        }
+        if (prev_slot != nullptr && prev_slot[0] != 0xE5 && (prev_slot[11] & 0x3FU) == 0x0FU) {
+            out_error = "Cannot delete a file with a long name: " + name;
+            return false;
+        }
     }
     std::vector<uint32_t> chain;
     if (entry.first_cluster >= 2 && !CollectChain(entry.first_cluster, chain)) {
